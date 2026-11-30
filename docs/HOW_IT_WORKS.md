@@ -201,6 +201,8 @@ FrogGBA has a speed hack that runs timers 2 and 3 faster at the 1024-cycle presc
 
 ## 8. Kirby cable mode (`serial_msio.c`)
 
+Status: **works on two real PSPs** (story mode and sub-games, multiplayer v7). The full story, with the game's protocols in detail, the messages on the air and what each test build found, is in [KIRBY_LINK.md](KIRBY_LINK.md). This section is the summary.
+
 Kirby & the Amazing Mirror doesn't have a protocol of its own like Pokémon: it uses **MultiSio**, Nintendo's multi-play communication library from the AGB SDK. Its source is known from the [katam decompilation](https://github.com/jiangzhengwenjz/katam) (`src/multi_sio.c`, `asm/multi_sio_asm.s`), and the European ROM (`B8KP`) contains the same library (`MultiSio4Sio32Load020820`).
 
 ### The MultiSio library
@@ -266,6 +268,8 @@ If nothing arrives from the other PSP for 6 frames while both games are linked a
 
 The stalls are the game's own lockstep waiting for keys that are late: the game slows down a little, it doesn't break.
 
+On **real PSPs** (round trip about 31 ms) the final build played the story mode and the sub-games without drops. The problems found on the way (player detection, both PSPs waiting for each other, burst losses, a pacing that slowed the game down, the start-up margin, Memory Stick writes) are described build by build in [KIRBY_LINK.md](KIRBY_LINK.md#6-development-journal-test-builds-1-to-7).
+
 ## 9. Integration with the emulator
 
 - **CPU loop (`main.c`).** While a session is open, serial events are part of the cycle scheduler (`serial_next_event()` / `update_serial()`), and the serial IRQ is raised like any other interrupt. `link_frame_update()` is called once per frame from the vblank path.
@@ -296,7 +300,7 @@ With *Debug log* on, `link_log.c` writes `link_log.txt` (on the PSP from a low p
 - **Only emulated protocols link:** Pokémon Gen3 cable, Advance Wars 1/2 cable, Kirby & the Amazing Mirror (MultiSio), and the Wireless Adapter. Generic cable games (Mario Kart Super Circuit, Four Swords, single-pak downloads, GameCube link) don't. Kirby's single-pak download play (sub-games with one cartridge) isn't supported either: both PSPs need the ROM.
 - **WiFi quality matters.** Interference shows up as latency. The reliable channel and flow control keep the games consistent, but a long outage (several seconds) still exceeds the games' own timeouts.
 - **Wireless Adapter mode is beta.** Only Pokémon FireRed has been tested on hardware.
-- **Kirby mode is beta.** Tested in the PC simulator only. The game slows down a little when the WiFi is slow (its own lockstep stalls).
+- **Kirby: two players, each with the ROM.** Single-pak download play isn't emulated. Opening the FrogGBA menu drops the link after a few seconds. The game slows down for a moment when the WiFi is slow (its own lockstep stalls).
 - **Fast forward and pausing** desynchronize the two games' pace and should be avoided during link activities.
 - **PPSSPP** hasn't been tested.
 
@@ -310,7 +314,9 @@ With *Debug log* on, `link_log.c` writes `link_log.txt` (on the PSP from a low p
 | `source/src/serial.c`, `serial.h` | gpSP (libretro), adapted | Link port registers and scheduling |
 | `source/src/serial_proto.c` | gpSP (libretro), adapted | Pokémon and Advance Wars cable protocols, 256-block queue, diagnostics |
 | `source/src/rfu.c` | gpSP (libretro), extended | Wireless Adapter HLE + flow control for the PSP transport |
-| `source/src/serial_msio.c` | New | MultiSio cable protocol (Kirby & the Amazing Mirror): capture, playback, start-up assist, waits |
+| `source/src/serial_msio.c` | New | MultiSio cable protocol (Kirby & the Amazing Mirror): capture, playback, player detection relay, start-up assist, stall guard, waits, lockstep trace |
+| `.github/workflows/build.yml` | New | Builds `EBOOT.PBP` with the pspdev image on every push |
+| `docs/KIRBY_LINK.md` | New | Kirby technical notes and development journal |
 | `source/src/main.c` | FrogGBA, modified | Serial events in the CPU loop, frame hook, shutdown, faster Timer 3 in Kirby mode (host) |
 | `source/src/memory.c`, `memory.h` | FrogGBA, modified | Link register access, background save thread |
 | `source/src/gui.c` | FrogGBA, modified | *Link cable (ad-hoc)* submenu |

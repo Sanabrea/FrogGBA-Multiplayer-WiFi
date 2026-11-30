@@ -1,0 +1,96 @@
+FrogGBA + Link por WiFi ad-hoc (2 PSP)  -  version multijugador 7
+==================================================================
+Pokemon (intercambios y combates) y Kirby & the Amazing Mirror
+(modo historia y minijuegos) entre dos PSP, sin cable ni router.
+Guia completa: https://github.com/Sanabrea/FrogGBA-Multiplayer-WiFi
+
+Historial
+v2: transporte de red nuevo (el cable ya funciona: batallas probadas).
+v3: inalambrico (Union Room): la red ya no queda sin turno de CPU cuando
+    el juego usa el adaptador, colas de paquetes 4 veces mas grandes y
+    log mas liviano.
+v4: inalambrico: corrige el corte en la sala de intercambio. El juego de
+    la consola invitada guarda los paquetes en una cola de 20 y, tras un
+    tiron del WiFi, le llegaban hasta 22 de golpe: el juego daba error y
+    reiniciaba el adaptador. Ahora recibe uno por cuadro y, si una PSP se
+    atrasa, la otra espera en vez de seguir enviando (puede ir un poco mas
+    lento un momento, pero no se corta). Ademas, la mitad de trafico WiFi.
+    Pon esta version en las DOS PSP (con versiones distintas no conectan).
+v5: al guardar (Pokemon guarda solo al terminar una batalla o un
+    intercambio), escribir la partida en la Memory Stick congelaba la PSP
+    varios segundos y la otra quedaba esperando. Durante una conexion
+    ahora se escribe en segundo plano y el juego sigue. Pon esta version
+    en las DOS PSP. No apagues ni salgas del emulador mientras guarda.
+v6: cable: la red respondia 4 veces mas lento que en inalambrico (hasta
+    1,5 s en los momentos de mas trabajo) y, tras un tiron del WiFi, la
+    cola del cable se llenaba y botaba datos (en tu prueba fueron pasos
+    del otro jugador en la sala de intercambio). Ahora la red tiene su
+    turno de CPU en todos los modos y la cola aguanta 4 s en vez de 2.
+    Incluye todo lo de v5. Pon esta version en las DOS PSP.
+v7: Kirby & the Amazing Mirror. Modo nuevo "Cable (Kirby)" (Auto lo
+    elige solo). Emula la libreria MultiSio de Nintendo y la deteccion de
+    jugadores palabra a palabra de Kirby. Se desarrollo en 7 versiones de
+    prueba en dos PSP reales:
+      1: no conectaba (la deteccion de jugadores no viajaba por WiFi).
+      2: conecta; en minijuegos las dos PSP se esperaban mutuamente al
+         pausar los dos juegos a la vez (al guardar) y se cortaba.
+      3: el modo historia ya funcionaba; en minijuegos, una racha de
+         perdidas del WiFi bloqueaba los mensajes y se cortaba.
+      4: ya no se cortaba, pero se iba poniendo lento (esperas casi en
+         cada cuadro y trafico extra de confirmaciones).
+      5: quita esas esperas: solo espera si el juego lleva 8 cuadros
+         seguidos esperando al otro (Kirby corta a los 16).
+      6: arranque mas seguro de la partida sincronizada; la version se
+         ve en el menu.
+      7: el log y los guardados se escriben en segundo plano: sin saltos.
+    Pokemon funciona igual que en v6. Protocolo de link 4: v7 no conecta
+    con v6 ni anteriores. Pon esta version en las DOS PSP.
+
+Instalacion
+- Instalacion nueva: copia la carpeta PSP a la raiz de la Memory Stick de
+  las DOS PSP y pon tu gba_bios.bin en PSP/GAME/FrogGBA/.
+- Actualizar: reemplaza EBOOT.PBP en PSP/GAME/FrogGBA/ en las DOS PSP.
+  Tus partidas (save/), estados (state/) y configuracion se conservan.
+- En el menu "Link cable (ad-hoc)" la linea de estado muestra la version:
+  [MP-WiFi v7]. Debe ser la misma en las dos PSP.
+
+Uso (Pokemon)
+1. En ambas PSP: interruptor WLAN encendido. Guarda dentro del juego.
+2. Menu de FrogGBA > "Link cable (ad-hoc)":
+     Mode: Auto        (en Pokemon = Cable)
+     Debug log: On     (genera link_log.txt)
+3. Una PSP "Connect as HOST", la otra "Connect as GUEST".
+4. Ya conectadas, sube al 2do piso del Centro Pokemon (si ya estabas
+   arriba, baja y vuelve a subir) y habla con la recepcionista del
+   Club de Cable en ambas consolas.
+
+Uso (Kirby & the Amazing Mirror)
+1. Cada PSP necesita su propia copia del juego (la misma ROM en las dos).
+2. Conecta HOST y GUEST con Mode: Auto (elige "Cable (Kirby)").
+3. En LAS DOS PSP entra al multijugador del juego. El juego encuentra al
+   otro jugador y el jugador del HOST empieza.
+4. No abras el menu de FrogGBA mientras juegan juntos (el otro juego se
+   cansa de esperar a los pocos segundos): sal antes del multijugador.
+- El juego con un solo cartucho (descarga) no esta soportado.
+
+Modos
+- Auto: elige segun el juego (Pokemon de 3ra gen -> Cable (Pokemon),
+  Kirby & the Amazing Mirror -> Cable (Kirby)).
+- Cable (Pokemon): Rubi/Zafiro/Esmeralda/Rojo Fuego/Verde Hoja y entre ellos.
+- Cable (Kirby): Kirby & the Amazing Mirror, 2 jugadores.
+- Wireless (beta): adaptador inalambrico (Union Room y Direct Corner
+  inalambrico). Conecta HOST/GUEST ANTES de entrar al Centro Pokemon
+  (o baja y sube la escalera despues de conectar).
+- Otros juegos: Advance Wars 1 y 2 por cable. Los demas juegos de cable
+  (Mario Kart, Zelda Four Swords...) no son compatibles.
+
+Log de diagnostico
+- Cada PSP escribe PSP/GAME/FrogGBA/link_log.txt mientras esta conectada
+  (en segundo plano, no frena el juego).
+- Para cerrarlo bien: menu > Link cable > "Disconnect" (o salir de FrogGBA).
+- Si algo falla, envia el link_log.txt de LAS DOS PSP.
+
+Consejos
+- No abras el menu, pausa ni suspendas la PSP durante un intercambio,
+  combate o partida de Kirby.
+- No uses avance rapido (fast forward) mientras estes conectado.

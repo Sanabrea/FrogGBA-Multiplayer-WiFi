@@ -1,6 +1,6 @@
 # Multiplayer guide: FrogGBA + Multiplayer WiFi
 
-This guide explains, step by step, how to link two PSPs running this build of FrogGBA so their GBA games can talk to each other: Pokémon trades and battles through the **Cable Club**, the **Union Room** (beta), **Kirby & the Amazing Mirror** multiplayer (beta), and other link-cable games.
+This guide explains, step by step, how to link two PSPs running this build of FrogGBA so their GBA games can talk to each other: Pokémon trades and battles through the **Cable Club**, the **Union Room** (beta), **Kirby & the Amazing Mirror** multiplayer, and other link-cable games.
 
 - [1. What you need](#1-what-you-need)
 - [2. Installation](#2-installation)
@@ -8,7 +8,7 @@ This guide explains, step by step, how to link two PSPs running this build of Fr
 - [4. Connecting the two PSPs](#4-connecting-the-two-psps)
 - [5. Pokémon: Cable Club trades and battles](#5-pokémon-cable-club-trades-and-battles)
 - [6. Wireless Adapter: Union Room (beta)](#wireless-adapter-union-room-beta)
-- [7. Kirby & the Amazing Mirror: multiplayer (beta)](#7-kirby--the-amazing-mirror-multiplayer-beta)
+- [7. Kirby & the Amazing Mirror: multiplayer](#7-kirby--the-amazing-mirror-multiplayer)
 - [8. Link modes](#8-link-modes)
 - [9. During a session: do's and don'ts](#9-during-a-session-dos-and-donts)
 - [10. Messages you may see](#10-messages-you-may-see)
@@ -141,11 +141,11 @@ Status: **beta**. Tested on FireRed (Spanish ROM) on real PSPs: wireless trades,
 
 **Tip:** wireless is more demanding than the cable. If it misbehaves, use the cable mode (Cable Club) for trades and battles. It does the same thing and is the most tested path.
 
-## 7. Kirby & the Amazing Mirror: multiplayer (beta)
+## 7. Kirby & the Amazing Mirror: multiplayer
 
 Kirby & the Amazing Mirror is played by up to four friends, each with a cartridge and a link cable. This build links **two** PSPs: the HOST is player 1 and the GUEST is player 2. Each PSP needs its **own copy of the game** (with its own save). Use the same ROM (same region and version) on both.
 
-Status: **beta**. It has been tested in a PC simulator that runs the game's real link code (from the decompilation) over a simulated WiFi with delays, packet loss and outages, but not yet on real PSPs.
+Status: **tested on two real PSPs** (multiplayer v7): story mode and sub-games, European ROM. It was developed over seven test builds; what each one found is in the [Kirby technical notes](KIRBY_LINK.md#6-development-journal-test-builds-1-to-7).
 
 ### Step by step
 
@@ -160,7 +160,8 @@ Status: **beta**. It has been tested in a PC simulator that runs the game's real
 - Both games run in lockstep: each one waits for the other player's buttons. When the WiFi is slow, the game **slows down for a moment**. That's the game itself waiting, as it would with a bad cable. Keep the PSPs close for the smoothest play.
 - If the WiFi drops for longer, FrogGBA **pauses** the game until the other PSP is heard again (up to 4 seconds), so a short hiccup doesn't break the link.
 - **Single-cartridge play** (downloading a sub-game to a GBA with no cartridge) **isn't supported**. Both PSPs need the ROM.
-- Don't open the FrogGBA menu during multiplayer: the other game waits and gives up after a few seconds.
+- Don't open the FrogGBA menu during multiplayer: the other game waits and gives up after a few seconds. To stop playing, leave multiplayer in the game on both PSPs first.
+- A short jump now and then can be a WiFi hiccup: the game waits for the other player's buttons instead of dropping the link.
 
 ## 8. Link modes
 
@@ -171,7 +172,7 @@ Status: **beta**. It has been tested in a PC simulator that runs the game's real
 | **Cable (Pokemon)** | GBA link cable, Pokémon protocol | Cable Club trades and battles in Ruby, Sapphire, Emerald, FireRed and LeafGreen, and between them. |
 | **Cable (Adv. Wars 1)** | GBA link cable, Advance Wars protocol | Advance Wars multiplayer (untested on hardware). |
 | **Cable (Adv. Wars 2)** | GBA link cable, Advance Wars 2 protocol | Advance Wars 2 multiplayer (untested on hardware). |
-| **Cable (Kirby)** | GBA link cable, Nintendo's MultiSio library | Kirby & the Amazing Mirror multiplayer, 2 players (beta, tested in the simulator). |
+| **Cable (Kirby)** | GBA link cable, Nintendo's MultiSio library | Kirby & the Amazing Mirror multiplayer, 2 players: story mode and sub-games (tested on real PSPs). |
 
 **Why only some games?** A real link cable needs timing in microseconds. WiFi has delays of milliseconds, so passing every raw transfer through the air doesn't work. Instead, each mode understands the protocol of a family of games and fakes the other GBA locally, sending only the game data over WiFi. That's why it needs to know which protocol the game speaks. Other cable games (Mario Kart, Four Swords, etc.) use protocols that aren't emulated, so they **won't link**. Details are in [HOW_IT_WORKS.md](HOW_IT_WORKS.md).
 
@@ -216,7 +217,7 @@ The *Connected!* screen always shows the final mode.
 | *The other PSP is also HOST: choose GUEST there* | Both chose HOST. Cancel one and choose GUEST. |
 | *Timed out waiting for the guest* | No GUEST joined within 90 s. |
 | *Connected! Mode: ...* | Linked. The second line shows the other PSP's game. |
-| *Connected as HOST/GUEST - mode* | Status line while linked. |
+| *Connected as HOST/GUEST - mode [build]* | Status line while linked. The build name (e.g. `MP-WiFi v7`) must be the same on both PSPs. |
 | *No answer from the other PSP...* | Nothing received for 6 s (out of range, paused, or turned off). It recovers by itself if the other PSP comes back. |
 | *The other PSP disconnected* | The other PSP chose Disconnect or exited FrogGBA. |
 | *Debug log: link_log.txt* / *Debug log FAILED* | Whether the debug log file could be opened. |
@@ -243,7 +244,8 @@ The *Connected!* screen always shows the final mode.
 That was the save being written to the Memory Stick. Since multiplayer v5 it's done in the background while linked.
 
 **Kirby: the game shows a communication error when starting, or it's very slow**
-- Both PSPs must show *Cable (Kirby)* in the status line, and run the same ROM.
+- Both PSPs must show *Cable (Kirby)* and the same build (`[MP-WiFi v7]`) in the status line, and run the same ROM.
+- Both players must choose multiplayer in their own game: the host's game keeps looking for players until the guest's game answers.
 - Bring the PSPs closer and try another ad-hoc channel (1, 6 or 11). Kirby waits for the other player's buttons every frame, so it's the game most sensitive to WiFi delays.
 - Start the multiplayer again from the game's menu: the start-up is the most demanding moment.
 

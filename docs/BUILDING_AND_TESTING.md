@@ -13,6 +13,10 @@ docker-compose up --build
 # EBOOT.PBP and FrogGBA.prx end up in build/
 ```
 
+### With GitHub Actions
+
+`.github/workflows/build.yml` builds `EBOOT.PBP` and `FrogGBA.prx` with the same `pspdev/pspdev` image on every push (and on demand from the *Actions* tab), and keeps them as the `FrogGBA-EBOOT` artifact of the run. Every Kirby test build was made this way; no local toolchain is needed.
+
 ### With a local pspdev toolchain
 
 ```bash
@@ -41,8 +45,12 @@ PSP/GAME/FrogGBA/EBOOT.PBP
 PSP/GAME/FrogGBA/ku_bridge.prx
 PSP/GAME/FrogGBA/exception.prx
 PSP/GAME/FrogGBA/dir.ini
+PSP/GAME/FrogGBA/README-MULTIPLAYER.txt   (quick guide, English)
+PSP/GAME/FrogGBA/LEEME-LINK.txt           (quick guide and version history, Spanish)
 PSP/GAME/FrogGBA/{roms,save,state,cfg}/
 ```
+
+The build name shown in the Link menu and in the debug log is `LINK_BUILD_ID` in `source/src/link.c` (`MP-WiFi v7`). Change it for every build handed out for testing (test builds were `MP-WiFi v7 test 6`, `test 7`), and hand out builds with a unique file name: during the Kirby tests a download with the same name as the previous one gave the old file.
 
 Users only need to replace `EBOOT.PBP` to update. Both PSPs must run builds with the same `LINK_PROTO_VERSION` (`source/src/link.c`). Bump it whenever the wire format or the protocol behavior changes, so that incompatible builds ignore each other instead of misbehaving.
 
