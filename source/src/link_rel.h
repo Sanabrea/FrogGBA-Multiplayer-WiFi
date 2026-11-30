@@ -107,8 +107,8 @@ uint32_t rel_collect(rel_chan_t *c, uint32_t now, uint8_t *buf,
                      uint32_t max_bytes, int new_only);
 
 // For latency critical streams (one small message per frame): packs the
-// never sent messages preceded by copies of the most recent unacknowledged
-// ones (up to max_copies, oldest first), without waiting for any timeout.
+// never sent messages preceded by copies of the unacknowledged
+// ones (up to max_copies: the oldest and the newest ones), without waiting for any timeout.
 // A lost datagram is then repaired by the next one instead of by a
 // re-send one round trip later. The copies do not touch the re-send
 // timers, so the normal re-send path keeps working as a fallback.

@@ -72,7 +72,10 @@
 //   check too early. So during the first STARTUP_FRAMES frames of a
 //   lockstep, our emulator does not run more than STARTUP_LEAD frames
 //   ahead of the newest frame received from the other player (it waits at
-//   the end of the frame, like for a stall).
+//   the end of the frame, like for a stall). After the start-up the same
+//   is done with PACE_LEAD frames: when the WiFi gets slow, both emulators
+//   slow down together instead of letting the game stall up to its limit
+//   (16 stalled frames in a row, then it drops the link).
 //   The game also sets its stall threshold at that check, from how many
 //   frames of the other player it holds beyond the one it needs. The more
 //   it holds then, the sooner it stalls later when the WiFi is a bit slower.
@@ -126,6 +129,8 @@
 #define MSIO_STARTUP_FRAMES    12           // Kirby: lockstep frames up to its sync check (frame 10)
 #define MSIO_STARTUP_LEAD      2            // ...max frames ahead of the other player
 #define MSIO_STARTUP_TIMEOUT_US 1500000     // ...and how long it may wait in total
+#define MSIO_PACE_LEAD         3            // Kirby lockstep: max frames ahead of the other player
+#define MSIO_PACE_TIMEOUT_US   3000000      // ...then give up until the lead is normal again
 #define MSIO_STARTUP_FEED_LAG  2            // ...frames behind ours played back (just in time).
                                             // Not less: with a margin under 2 frames the game
                                             // corrupts its key ring when it runs dry.
@@ -208,6 +213,7 @@ static struct
   s32 peer_frame;       // In the newest packet received from the peer
   u32 startup_waited_us;
   u8 startup_off;       // Start-up wait gave up for this lockstep
+  u8 pace_off;          // Lockstep pacing gave up (re-armed when the lead is normal)
 
   // Word relay (player detection)
   u16 raw_words[MSIO_RAW_MAX_WORDS];  // Host: words our game sent this frame
@@ -241,7 +247,7 @@ static struct
   u32 status_timer;
   u32 last_flags_sent;
   u8 sent_this_frame;
-  u8 wait_reason;       // 1: peer silent, 2: Kirby start-up
+  u8 wait_reason;       // 1: peer silent, 2: Kirby start-up, 3: Kirby lockstep pacing
   u8 last_wait_reason;  // Reason of the wait in progress
 } msio;
 
@@ -249,6 +255,7 @@ static struct
 // Helpers
 
 static void msio_trace_dump(const char *why);
+static s32 msio_pace_lead(void);
 
 static void put_u32le(u8 *p, u32 v)
 {
@@ -761,6 +768,9 @@ void serialmsio_frame_update(void)
   u32 was_active = msio_local_active();
   u32 flags;
 
+  if (msio.pace_off && (msio_pace_lead() <= MSIO_PACE_LEAD))
+    msio.pace_off = 0;
+
   // Debug trace: one entry per frame while our game is in a lockstep.
   if (msio.own_frame >= 0)
   {
@@ -938,6 +948,26 @@ static u32 msio_startup_ahead(void)
   return lead > MSIO_STARTUP_LEAD;
 }
 
+// Kirby lockstep, after the start-up: are we too far ahead of the other
+// player? Then its keys would reach our game too late and the game would
+// stall, and it gives up after 16 stalled frames in a row. Waiting here
+// instead slows both emulators down to what the WiFi allows. 0 when the
+// other player is not in the same lockstep.
+static s32 msio_pace_lead(void)
+{
+  s32 own = msio_own_frame_now();
+
+  if ((own < 0) || msio_in_startup() || (msio.peer_frame < 0) ||
+      (msio.peer_frame > own + 64) || (msio.peer_frame < own - 64))
+    return 0;
+  return own - msio.peer_frame;
+}
+
+static u32 msio_pace_ahead(void)
+{
+  return !msio.pace_off && (msio_pace_lead() > MSIO_PACE_LEAD);
+}
+
 bool serialmsio_should_wait(void)
 {
   msio.wait_reason = 0;
@@ -953,6 +983,8 @@ bool serialmsio_should_wait(void)
     msio.wait_reason = 1;
   else if (msio_startup_ahead())
     msio.wait_reason = 2;
+  else if (msio_pace_ahead())
+    msio.wait_reason = 3;
 
   if (msio.wait_reason)
     msio.last_wait_reason = msio.wait_reason;
@@ -967,6 +999,8 @@ u32 serialmsio_wait_timeout_us(void)
                MSIO_STARTUP_TIMEOUT_US - msio.startup_waited_us : 0;
     return left;
   }
+  if (msio.wait_reason == 3)
+    return MSIO_PACE_TIMEOUT_US;
   return MSIO_FREEZE_TIMEOUT_US;
 }
 
@@ -988,6 +1022,20 @@ void serialmsio_wait_done(u32 waited_us, bool timed_out)
            msio.startup_waited_us / 1000);
       msio.startup_off = 1;
     }
+    return;
+  }
+
+  if (reason == 3)
+  {
+    link_ctr.msio_paced++;
+    if (timed_out)
+    {
+      LLOG("MSIO lockstep: the other player stayed %d frames behind for %u ms, not waiting any more",
+           (int)msio_pace_lead(), waited_us / 1000);
+      msio.pace_off = 1;
+    }
+    else if (waited_us >= 100000)
+      LLOG("MSIO lockstep: waited %u ms for the other player to catch up", waited_us / 1000);
     return;
   }
 

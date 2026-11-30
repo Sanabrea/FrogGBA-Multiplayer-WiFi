@@ -163,14 +163,15 @@ uint32_t rel_collect_redundant(rel_chan_t *c, uint32_t now, uint8_t *buf,
                                uint32_t max_bytes, uint32_t max_copies)
 {
   uint32_t used = 0;
-  uint32_t candidates = 0;
-  uint16_t seq, first;
+  uint32_t candidates = 0, index = 0;
+  uint32_t oldest, newest;
+  uint16_t seq;
 
   if (!rel_has_unsent(c))
     return 0;
 
   // Sent but not acknowledged (nor SACKed) messages inside the receive
-  // window: take the most recent max_copies of them.
+  // window.
   for (seq = c->base_seq; seq != c->next_seq; seq++)
   {
     rel_slot_t *slot = &c->slots[seq & REL_MASK];
@@ -180,15 +181,14 @@ uint32_t rel_collect_redundant(rel_chan_t *c, uint32_t now, uint8_t *buf,
       candidates++;
   }
 
-  first = c->base_seq;
-  for (seq = c->base_seq; (seq != c->next_seq) && (candidates > max_copies); seq++)
-  {
-    if (!c->slots[seq & REL_MASK].sacked)
-      candidates--;
-    first = seq + 1;
-  }
+  // If they don't all fit, half of the copies go to the OLDEST ones (the
+  // receiver delivers in order and is blocked on the oldest hole, which a
+  // burst of losses would otherwise leave to the slow re-send timer) and
+  // the rest to the newest ones (the latest losses).
+  oldest = (candidates > max_copies) ? max_copies / 2 : candidates;
+  newest = (candidates > max_copies) ? max_copies - oldest : 0;
 
-  for (seq = first; seq != c->next_seq; seq++)
+  for (seq = c->base_seq; seq != c->next_seq; seq++)
   {
     rel_slot_t *slot = &c->slots[seq & REL_MASK];
 
@@ -196,11 +196,15 @@ uint32_t rel_collect_redundant(rel_chan_t *c, uint32_t now, uint8_t *buf,
       break;
     if (slot->sacked)
       continue;
-    if (used + REL_REC_HDR + slot->len > max_bytes)
-      break;
 
-    used += write_record(buf + used, seq, slot);
-    c->stat_copies++;
+    if ((index < oldest) || (index >= candidates - newest))
+    {
+      if (used + REL_REC_HDR + slot->len > max_bytes)
+        break;
+      used += write_record(buf + used, seq, slot);
+      c->stat_copies++;
+    }
+    index++;
   }
 
   // Then the new messages, as rel_collect() would send them.

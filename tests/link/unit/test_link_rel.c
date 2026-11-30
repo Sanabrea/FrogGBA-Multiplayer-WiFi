@@ -16,6 +16,7 @@ typedef struct { uint16_t ack, len; uint32_t sack; uint8_t d[DGRAM_PAYLOAD]; uin
 static pkt_t *wire[2]; static int wn[2];
 static rel_chan_t ep[2];
 static uint32_t now; static double loss, dup; static int base_lat, jitter;
+static uint32_t burst_us, burst_every_us;   // outages: everything lost for burst_us every burst_every_us
 static uint32_t cap_gap;          // us between datagrams on the air (0 = unlimited)
 static int cap_queue;             // datagrams that fit in the air queue
 static uint32_t air_free[2];      // when the channel towards [to] frees up
@@ -35,6 +36,7 @@ static void put(int to, const uint8_t *d, uint16_t len) {
     depart = air_free[to];
     air_free[to] += cap_gap;
   }
+  if (burst_us && (now % burst_every_us) < burst_us) return;
   if (rnd() < loss) return;
   for (k = 0; k < copies; k++) {
     if (wn[to] >= MAXQ) { printf("wire overflow\n"); exit(2); }
@@ -95,7 +97,7 @@ static int run(const char *name, double l, double d, int bl, int jit, uint32_t r
           if (rel_push(&ep[e], b, len) == 0) {
             push_t[e][txi[e]] = now; txi[e]++;
             if (immediate == 2) {
-              uint32_t n = rel_collect_redundant(&ep[e], now, pay, DGRAM_PAYLOAD, 6);
+              uint32_t n = rel_collect_redundant(&ep[e], now, pay, DGRAM_PAYLOAD, 8);
               if (n) put(1-e, pay, (uint16_t)n);
             } else if (immediate) send_data(e, 1, 1);
           } else { full_events++; break; }
@@ -148,6 +150,10 @@ int main(void) {
   ok &= run("1/frame redundant, PSP-like 5%",      0.05, 0.00, 25000, 20000, 200, 20000, 16, 1, 2);
   ok &= run("1/frame redundant, 15% loss + dup",   0.15, 0.05, 25000, 30000, 200, 20000, 16, 1, 2);
   ok &= run("1/frame redundant, 30% loss",         0.30, 0.00, 25000, 20000, 200, 10000, 16, 1, 2);
+  burst_us = 150000; burst_every_us = 2000000;
+  ok &= run("1/frame redundant, 150ms outage/2s + 5%", 0.05, 0.00, 25000, 20000, 200, 20000, 16, 1, 2);
+  ok &= run("1/frame immediate, 150ms outage/2s + 5%", 0.05, 0.00, 25000, 20000, 200, 20000, 16, 1, 1);
+  burst_us = 0;
   printf("-- Stress --\n");
   ok &= run("1 msg/ms, 5% loss, reorder 30ms",     0.05, 0.05,  2000, 30000,   0, 30000,  1, 1, 0);
   ok &= run("wraparound 70000 msgs, 3% loss",      0.03, 0.01,  3000,  3000,   0, 70000,  4, 1, 0);

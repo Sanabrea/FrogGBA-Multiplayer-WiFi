@@ -144,7 +144,7 @@ Lost datagrams are fatal to the link protocols: a missing Pokémon block breaks 
 - **Adaptive timeout.** The retransmission timeout (RTO) follows the measured round-trip time (RFC 6298 style: smoothed RTT + 4×variance), clamped to 120 ms…2 s. It starts at 250 ms. Samples use **Karn's rule**: messages that were re-sent or already SACKed are never sampled.
 - **Back-off.** If the oldest message keeps timing out, the RTO doubles, up to 16 times. A slow link doesn't turn into a retransmission storm. Holes reported by SACK (a later message arrived, this one didn't) are re-sent after half an RTO (minimum 40 ms) without back-off.
 - **Duplicates** are discarded, and messages are delivered to the protocol layer **exactly once, in order**.
-- **Redundant copies** (`rel_collect_redundant`, Kirby mode): each new message is sent together with copies of up to 6 recent unacknowledged ones. The copies don't touch the re-send timers, so the normal re-send path stays as a fallback. In the unit test with 5% loss, the 99th percentile latency of one message per frame drops from 160 ms to 56 ms.
+- **Redundant copies** (`rel_collect_redundant`, Kirby mode): each new message is sent together with copies of up to 8 unacknowledged ones: the oldest ones (the receiver delivers in order, so it is blocked on the oldest hole) and the newest ones (the latest losses). The copies don't touch the re-send timers, so the normal re-send path stays as a fallback. In the unit test with 5% loss, the 99th percentile latency of one message per frame drops from 160 ms to 56 ms, and a 150 ms outage costs at most 259 ms. (A first version copied only the 6 newest ones; after a burst of losses on real PSPs the oldest hole waited for the slow timer and the round trip went up to ~580 ms.)
 
 The status line *resent: N* in the menu is the number of re-sent messages, a quick indicator of WiFi quality.
 
@@ -239,6 +239,10 @@ Ten frames after starting the lockstep (`sub_08030D4C`), each game must already 
 
 - **Start-up wait.** Our emulator doesn't run more than 2 frames ahead of the newest frame received from the other player. It waits at the end of the frame, like for a stall.
 - **Just-in-time playback.** The game sets its stall threshold at that check, from how many frames of the other player it holds then. The more it holds, the sooner it stalls later. So during the start-up the packet with the frame needed next is played (2 frames behind ours), not the newest. With 2 frames the game only stalls when a frame it needs is really missing. Not less: with a threshold of 1 the game's own ring buffer gets corrupted when it runs dry (it marks the newest entry as invalid).
+
+### Lockstep pacing
+
+After the start-up, the same rule keeps working with a margin of 3 frames: our emulator doesn't run more than 3 frames ahead of the newest frame received from the other player. Kirby's input delay is 5 frames, so the game stalls when the other player's keys are about 4 frames late; waiting a little earlier, at the end of the frame, means that when the WiFi gets slow both emulators slow down together and the game hardly stalls at all (it drops the link after 16 stalled frames in a row). If the other player stays behind for 3 s, the pacing gives up until the gap is normal again.
 
 ### Long WiFi stalls
 

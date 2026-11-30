@@ -62,6 +62,7 @@ typedef struct
   u32 msio_q_max;      // Kirby mode: deepest receive queue seen
   u32 msio_slave_xfers;// Kirby mode: fake master transfers (guest)
   u32 msio_waits;      // Kirby mode: frames where the emulator waited for the peer
+  u32 msio_paced;      // Kirby mode: waits because we were too far ahead in the lockstep
   u32 msio_raw_tx;     // Kirby mode: word relay messages sent (player detection)
   u32 msio_raw_rx;     // Kirby mode: word relay messages received
   u32 msio_relayed;    // Kirby mode (guest): host words replayed to our game

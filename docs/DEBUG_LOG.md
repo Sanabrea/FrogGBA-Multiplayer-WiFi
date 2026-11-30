@@ -122,7 +122,7 @@ S ctr nrm=0 mul=540 irq=540 clk=0 | rfu cs=0 st=0 cl=0 bc=0 cmd=0 err=0 wait=0 e
 ### `S msio` (Kirby mode only)
 
 ```
-S msio me=3 peer=1 q=0 seq=389/343 | tx=60 bad=0 rx=60 bad=0 fed=48 merge=9 skip=3 rep=2 drop=0 qmax=6 sxfer=0 | raw tx/rx=0/0 relayed=0 | wait=1 (42ms)
+S msio me=3 peer=1 q=0 seq=389/343 | tx=60 bad=0 rx=60 bad=0 fed=48 merge=9 skip=3 rep=2 drop=0 qmax=6 sxfer=0 | raw tx/rx=0/0 relayed=0 | wait=1 (42ms) paced=0
 ```
 
 | Field | Meaning |
@@ -139,6 +139,7 @@ S msio me=3 peer=1 q=0 seq=389/343 | tx=60 bad=0 rx=60 bad=0 fed=48 merge=9 skip
 | `drop`, `qmax` | Packets dropped (queue full) / deepest queue seen |
 | `sxfer` | GUEST: fake master transfers |
 | `raw tx/rx`, `relayed` | Player detection: word relay messages sent / received, and (GUEST) host words replayed to the game. About 60 per second while the multiplayer screen is looking for players |
+| `paced` | Waits (included in `wait`) because we were more than 3 lockstep frames ahead of the other player |
 | `wait=N (T ms)` | Times the emulator waited at the end of a frame for the other PSP, and for how long in total |
 
 `MSIO trace` lines (written when a lockstep ends or a game stops sending in the middle of one) list the last 40 lockstep frames, oldest first, as `our_frame/played_frame/queue/events`: our lockstep frame (it repeats while our game stalls), the newest frame of the other player played back that frame (`-2`: nothing played, `-1`: not a lockstep packet), packets queued, and events (1 played, 2 last one replayed, 4 waited for the other PSP, 8 stale packets skipped, 10 merged, 20 not a lockstep packet).

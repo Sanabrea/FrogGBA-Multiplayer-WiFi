@@ -491,7 +491,7 @@ static int link_send_data(int new_only, int max_dgrams)
 }
 
 // Kirby mode: new message + copies of the recent unacknowledged ones.
-#define LINK_MSIO_COPIES       6
+#define LINK_MSIO_COPIES       8
 
 static void link_send_redundant(void)
 {
