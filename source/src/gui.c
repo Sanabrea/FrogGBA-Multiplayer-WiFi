@@ -317,7 +317,8 @@ MenuType saving_menu_global = {
 // Link (ad-hoc) submenu
 static const char *link_mode_options[LINK_MODE_COUNT] =
 {
-  "Auto", "Wireless (beta)", "Cable (Pokemon)", "Cable (Adv. Wars 1)", "Cable (Adv. Wars 2)"
+  "Auto", "Wireless (beta)", "Cable (Pokemon)", "Cable (Adv. Wars 1)", "Cable (Adv. Wars 2)",
+  "Cable (Kirby)"
 };
 
 static const char *link_log_options[2] = { "Off", "On (link_log.txt)" };
@@ -343,8 +344,8 @@ static void link_menu_draw_status(void)
   print_string("One PSP: HOST", MENU_LIST_POS_X, (7 * FONTHEIGHT) + 28, COLOR_HELP_TEXT, BG_NO_FILL);
   print_string("The other: GUEST", MENU_LIST_POS_X, (8 * FONTHEIGHT) + 28, COLOR_HELP_TEXT, BG_NO_FILL);
   print_string("WLAN switch ON", MENU_LIST_POS_X, (9 * FONTHEIGHT) + 28, COLOR_HELP_TEXT, BG_NO_FILL);
-  print_string("Pokemon: Auto", MENU_LIST_POS_X, (11 * FONTHEIGHT) + 28, COLOR_HELP_TEXT, BG_NO_FILL);
-  print_string("= Cable (Pokemon)", MENU_LIST_POS_X, (12 * FONTHEIGHT) + 28, COLOR_HELP_TEXT, BG_NO_FILL);
+  print_string("Pokemon, Kirby: Auto", MENU_LIST_POS_X, (11 * FONTHEIGHT) + 28, COLOR_HELP_TEXT, BG_NO_FILL);
+  print_string("= their cable mode", MENU_LIST_POS_X, (12 * FONTHEIGHT) + 28, COLOR_HELP_TEXT, BG_NO_FILL);
 
   print_string("Status:", MENU_LIST_POS_X, (14 * FONTHEIGHT) + 28, COLOR_HELP_TEXT, BG_NO_FILL);
   print_string(link_status_line1(), MENU_LIST_POS_X, (15 * FONTHEIGHT) + 28, COLOR_ACTIVE_ITEM, BG_NO_FILL);

@@ -37,7 +37,7 @@
 #define LINK_PDP_BUFSIZE       0x2000
 
 #define LINK_MAGIC             0x46474C31   // "FGL1"
-#define LINK_PROTO_VERSION     3            // 2: records, adaptive RTO; 3: RFU flow control
+#define LINK_PROTO_VERSION     4            // 2: records, adaptive RTO; 3: RFU flow control; 4: MultiSio (Kirby)
 
 #define LINK_HDR_SIZE          20
 // Payload of a data datagram: several messages packed as records.
@@ -179,6 +179,7 @@ static const char *serial_mode_name(int mode)
     case SERIAL_MODE_SERIAL_POKE:  return "Cable (Pokemon)";
     case SERIAL_MODE_SERIAL_AW1:   return "Cable (Adv. Wars 1)";
     case SERIAL_MODE_SERIAL_AW2:   return "Cable (Adv. Wars 2)";
+    case SERIAL_MODE_SERIAL_MSIO:  return "Cable (Kirby)";
   }
   return "None";
 }
@@ -207,6 +208,8 @@ static const link_game_entry link_game_table[] =
   // Advance Wars
   { "AWR", SERIAL_MODE_SERIAL_AW1 },
   { "AW2", SERIAL_MODE_SERIAL_AW2 },
+  // Nintendo MultiSio library (link cable, real time multiplayer)
+  { "B8K", SERIAL_MODE_SERIAL_MSIO },  // Kirby & the Amazing Mirror
   // Wireless Adapter games
   { "BKRJ", SERIAL_MODE_RFU },  // No No No Puzzle Chailien
   { "BDG",  SERIAL_MODE_RFU },  // Digimon Racing
@@ -250,6 +253,7 @@ static int link_local_mode(void)
     case LINK_MODE_POKE: return SERIAL_MODE_SERIAL_POKE;
     case LINK_MODE_AW1:  return SERIAL_MODE_SERIAL_AW1;
     case LINK_MODE_AW2:  return SERIAL_MODE_SERIAL_AW2;
+    case LINK_MODE_MSIO: return SERIAL_MODE_SERIAL_MSIO;
   }
   return link_auto_mode();
 }
@@ -286,6 +290,11 @@ void link_game_loaded(const char *game_code, const char *game_title)
   local_game_code[4] = 0;
   strncpy(local_game_title, game_title, 12);
   local_game_title[12] = 0;
+}
+
+const char *link_local_game_code(void)
+{
+  return local_game_code;
 }
 
 void link_reset_serial(void)
@@ -481,12 +490,25 @@ static int link_send_data(int new_only, int max_dgrams)
   return sent;
 }
 
+// Kirby mode: new message + copies of the recent unacknowledged ones.
+#define LINK_MSIO_COPIES       6
+
+static void link_send_redundant(void)
+{
+  u32 n = rel_collect_redundant(&link_rel, now_us(), pay_buf, LINK_DGRAM_PAYLOAD,
+                                LINK_MSIO_COPIES);
+  if (n)
+    send_dgram(peer_mac, PKT_DATA, 0, pay_buf, (u16)n);
+}
+
 // Wireless Adapter mode is latency sensitive: send each message right away.
 // The cable modes tolerate latency, so their messages are packed and sent
 // once per frame (fewer packets on the air).
 static int link_send_immediately(void)
 {
-  return serial_mode == SERIAL_MODE_RFU;
+  // The Kirby mode sends one message per frame and the game waits for it,
+  // so it is sent right away too.
+  return (serial_mode == SERIAL_MODE_RFU) || (serial_mode == SERIAL_MODE_SERIAL_MSIO);
 }
 
 static void build_pair_payload(u8 *p, u8 mode, u8 flexible)
@@ -658,7 +680,9 @@ void netpacket_send(uint16_t client_id, const void *buf, size_t len)
 
   if (rel_push(&link_rel, buf, (u16)len) == 0)
   {
-    if (link_send_immediately())
+    if (serial_mode == SERIAL_MODE_SERIAL_MSIO)
+      link_send_redundant();
+    else if (link_send_immediately())
       link_send_data(1, 1);
   }
   else
@@ -679,6 +703,41 @@ void netpacket_poll_receive(void)
   link_process_incoming();
 }
 
+// Kirby mode: when the other PSP has been silent for a few frames while
+// both games are linked, wait here (end of the frame) until it is heard
+// again, instead of letting the game run ahead and give up the link. The
+// network keeps being serviced; the wait is bounded.
+static void link_wait_for_peer(void)
+{
+  u32 start, waited = 0;
+  int timed_out = 0;
+
+  if (!serialmsio_should_wait())
+    return;
+
+  start = now_us();
+
+  while (serialmsio_should_wait())
+  {
+    waited = now_us() - start;
+    if (waited >= serialmsio_wait_timeout_us())
+    {
+      timed_out = 1;
+      break;
+    }
+
+    sceKernelDelayThread(1000);
+
+    link_process_incoming();
+    if (link_state == LINK_STATE_IDLE)   // BYE received
+      return;
+    link_service_outgoing();
+    link_check_timeout();
+  }
+
+  serialmsio_wait_done(waited, timed_out);
+}
+
 void link_frame_update(void)
 {
   if (link_state == LINK_STATE_IDLE)
@@ -695,6 +754,9 @@ void link_frame_update(void)
 
   serial_frame_update();
   link_log_frame();
+
+  if (serial_mode == SERIAL_MODE_SERIAL_MSIO)
+    link_wait_for_peer();
 
   sceKernelDelayThread(LINK_YIELD_US);
 }
@@ -985,7 +1047,7 @@ static int link_pair_guest(char *line2, size_t line2len)
       {
         int final_mode = link_peer_mode;   // Header byte 14 = final mode
 
-        if (final_mode < SERIAL_MODE_RFU || final_mode > SERIAL_MODE_SERIAL_AW2)
+        if (final_mode < SERIAL_MODE_RFU || final_mode > SERIAL_MODE_SERIAL_MSIO)
           final_mode = my_mode;
 
         if (final_mode != my_mode && !my_flex)

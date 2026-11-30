@@ -294,10 +294,22 @@ static void check_block(const u16 *cmd) {
   rx_expected = seq + 1;
 }
 
+#ifdef _WIN32
+// Windows (zig cc): no absolute clock_nanosleep, use the mock's clock.
+u64 mock_now_us(void);
+static u64 sim_now_ns(void) { return mock_now_us() * 1000ull; }
+static void sleep_until(u64 target_ns) {
+  u64 now;
+  while ((now = sim_now_ns()) < target_ns)
+    sceKernelDelayThread((target_ns - now > 2000000ull) ? (u32)((target_ns - now) / 1000 - 1000) : 100);
+}
+#else
+static u64 sim_now_ns(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (u64)ts.tv_sec * 1000000000ull + ts.tv_nsec; }
 static void sleep_until(u64 target_ns) {
   struct timespec ts; ts.tv_sec = target_ns / 1000000000ull; ts.tv_nsec = target_ns % 1000000000ull;
   clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL);
 }
+#endif
 
 int main(int argc, char **argv) {
   const char *role = getenv("LINK_ROLE");
@@ -321,8 +333,8 @@ int main(int argc, char **argv) {
   if (!link_connect(as_host)) { printf("[%s] connect failed: %s\n", role, link_status_line1()); return 2; }
   printf("[%s] %s\n", role, link_status_line1());
 
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  t0 = (u64)ts.tv_sec * 1000000000ull + ts.tv_nsec;
+  (void)ts;
+  t0 = sim_now_ns();
 
   for (frame = 0; frame < (u32)(seconds * 60); frame++) {
     s32 frame_left = CYCLES_PER_FRAME, vblank_at = CYCLES_PER_FRAME - 160 * CYCLES_PER_LINE;

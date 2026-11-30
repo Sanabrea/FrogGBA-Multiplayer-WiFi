@@ -15,6 +15,7 @@ The main target is **Pokémon Generation 3**. You can trade and battle with a fr
 |---|---|---|
 | Cable Club **trades** and **battles** (Pokémon Center 2F) | Ruby, Sapphire, Emerald, FireRed, LeafGreen (and between them) | ✅ Tested: FireRed ↔ FireRed, English and Spanish ROMs |
 | **Union Room** chat, trades and battles (Wireless Adapter) | FireRed, LeafGreen, Emerald | 🧪 Beta. Tested on FireRed: trade, chat, battle |
+| **Kirby & the Amazing Mirror** co-op and sub-games (2 players, link cable) | Kirby & the Amazing Mirror (every region) | 🧪 Beta. Tested in the PC simulator with the game's real link code, not on PSPs yet |
 | Multiplayer over the link cable | Advance Wars 1 and 2 | ⚙️ Included, not tested on hardware yet |
 
 > **New to this?** Read the step-by-step guide: **[docs/MULTIPLAYER_GUIDE.md](docs/MULTIPLAYER_GUIDE.md)**
@@ -36,6 +37,12 @@ The main target is **Pokémon Generation 3**. You can trade and battle with a fr
 
 For the Union Room (wireless), choose **Mode: Wireless (beta)** on both PSPs and connect **before** going up to the 2nd floor. See the [guide](docs/MULTIPLAYER_GUIDE.md#wireless-adapter-union-room-beta).
 
+## Quick start (Kirby & the Amazing Mirror)
+
+1. Each PSP needs its own copy of the game. Load it on both.
+2. Connect as above with **Mode: Auto** (it picks **Cable (Kirby)**).
+3. Go to the multiplayer screen in both games, as with a real cable. See the [guide](docs/MULTIPLAYER_GUIDE.md#7-kirby--the-amazing-mirror-multiplayer-beta).
+
 ## Documentation
 
 | Document | What's inside |
@@ -51,6 +58,7 @@ For the Union Room (wireless), choose **Mode: Wireless (beta)** on both PSPs and
 - **Wireless link between 2 PSPs** using the PSP's own ad-hoc WiFi. Nothing else is required.
 - **Pokémon cable emulation that tolerates WiFi lag.** The protocol is emulated at a higher level instead of sending each raw transfer (a real cable needs microsecond timing that WiFi can't give).
 - **GBA Wireless Adapter emulation** (beta) for the Union Room, with flow control tuned to what the games can actually digest.
+- **Kirby & the Amazing Mirror** (beta): emulation of Nintendo's MultiSio link library, with help for Kirby's frame-by-frame lockstep over WiFi (start-up assist, waiting for the other PSP, redundant packets).
 - **Reliable, ordered transport** on top of ad-hoc datagrams: selective acknowledgements, adaptive retransmission timeout and packing several messages per packet.
 - **Background saving while linked.** Writing the save to the Memory Stick no longer freezes the console in the middle of a link session.
 - **Built-in diagnostics.** An optional `link_log.txt` records every connection step, protocol event and a status line per second.
@@ -59,6 +67,7 @@ For the Union Room (wireless), choose **Mode: Wireless (beta)** on both PSPs and
 
 - **FrogGBA** by Prosty ([tzubertowski](https://github.com/tzubertowski)), based on TempGBA by Nebuleon, Normmatt and BassAceGold, TempGBA4PSP-mod, and gameplaySP kai by Exophase and takka.
 - **Link cable and Wireless Adapter protocol emulation** ported from [gpSP for libretro](https://github.com/libretro/gpsp) by David Guillen Fandos (`serial.c`, `serial_proto.c`, `rfu.c`).
+- Kirby's MultiSio link research helped by the [katam](https://github.com/jiangzhengwenjz/katam) decompilation of Kirby & the Amazing Mirror.
 - **Multiplayer WiFi port for PSP** (ad-hoc transport, reliable channel, flow control, background saving, diagnostics, test tools): this fork.
 - Protocol research helped by the [pret](https://github.com/pret) decompilations of Pokémon FireRed and Emerald.
 

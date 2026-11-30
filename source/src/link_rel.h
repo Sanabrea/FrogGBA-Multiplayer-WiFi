@@ -80,6 +80,7 @@ typedef struct
   // Statistics (for the status screen / debugging)
   uint32_t stat_sent;
   uint32_t stat_retx;
+  uint32_t stat_copies;            // Redundant copies (rel_collect_redundant)
   uint32_t stat_full;
   uint32_t stat_dup;
   uint32_t stat_ooo;
@@ -104,6 +105,15 @@ int rel_push(rel_chan_t *c, const void *data, uint16_t len);
 // number of bytes written (0 = nothing to send).
 uint32_t rel_collect(rel_chan_t *c, uint32_t now, uint8_t *buf,
                      uint32_t max_bytes, int new_only);
+
+// For latency critical streams (one small message per frame): packs the
+// never sent messages preceded by copies of the most recent unacknowledged
+// ones (up to max_copies, oldest first), without waiting for any timeout.
+// A lost datagram is then repaired by the next one instead of by a
+// re-send one round trip later. The copies do not touch the re-send
+// timers, so the normal re-send path keeps working as a fallback.
+uint32_t rel_collect_redundant(rel_chan_t *c, uint32_t now, uint8_t *buf,
+                               uint32_t max_bytes, uint32_t max_copies);
 
 // SACK mask to send along with the cumulative ACK (expected_seq):
 // bit i set means message expected_seq + 1 + i is already buffered.

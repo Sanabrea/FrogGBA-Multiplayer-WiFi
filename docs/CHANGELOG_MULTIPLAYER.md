@@ -2,6 +2,19 @@
 
 The multiplayer WiFi feature was developed through a series of test builds, each checked on two real PSPs with Pokémon FireRed and with debug logs from both consoles. This is what each build changed and why.
 
+## v7: Kirby & the Amazing Mirror (beta)
+
+*Link protocol version 4. Incompatible with older builds (both PSPs must be updated).*
+
+- **New link mode *Cable (Kirby)*** (`serial_msio.c`), chosen by *Auto* for Kirby & the Amazing Mirror (game code `B8K*`, every region). It emulates Nintendo's **MultiSio** library, which Kirby uses for its 2-4 player link, for two PSPs. See [HOW_IT_WORKS.md](HOW_IT_WORKS.md#8-kirby-cable-mode-serial_msioc).
+- Each PSP captures its game's MultiSio packets and plays back the other player's ones as a proper word stream, at most one per game frame. The transfers run 3 times faster than on hardware (host: shorter Timer 3 ticks; guest: faster fake master) to save latency.
+- **Kirby start-up assist.** Kirby checks, 10 frames after starting its lockstep, that it already holds the other player's keys from 5 frames back. Over WiFi one side starts several frames later and the check failed. During the first 12 lockstep frames the emulator now stays at most 2 frames ahead of the other player and plays its packets just in time, so the check passes and the game sets the lowest safe stall threshold.
+- **Waiting for the other PSP.** When nothing arrives for 6 frames while both games are linked, the emulator waits at the end of the frame (up to 4 s) instead of letting the game run ahead and give up.
+- **Redundant copies in the reliable channel** (`rel_collect_redundant`): Kirby's one message per frame goes out with copies of the recent unacknowledged ones, so a lost datagram is repaired 16 ms later instead of a round trip later.
+- **New simulator** `tests/link/sim/kirby_sim.c` with the MultiSio library and Kirby's link code ported from the [katam](https://github.com/jiangzhengwenjz/katam) decompilation. Passes with up to 45 ms + 15 ms of jitter per direction, 10% loss, 1.5 s outages and PSPs running at different speeds.
+- The PC simulators and the unit test also build on **Windows** with zig (`pip install ziglang`), from Git Bash.
+- Pokémon modes: unchanged (the Pokémon cable simulator still passes).
+
 ## v6: cable mode latency and buffer
 
 *Link protocol version 3. Compatible with v4 and v5.*

@@ -2,7 +2,7 @@
 
 These tools test the multiplayer link code **without PSPs**. They compile FrogGBA's real link sources (`source/src/link.c`, `link_rel.c`, `link_log.c`, `serial.c`, `serial_proto.c`, `rfu.c`) for Linux, against a small mock of the PSP network API. Two processes play the two PSPs.
 
-Requirements: Linux (or WSL), `gcc` with AddressSanitizer/UBSan, `bash`. Run the commands below from this `tests/link` folder.
+Requirements: Linux (or WSL), `gcc` with AddressSanitizer/UBSan, `bash`. Run the commands below from this `tests/link` folder. On Windows, `run_kirby.sh`, `run_cable.sh` and the unit test also run from Git Bash with zig as the compiler (`pip install ziglang`; no sanitizers there).
 
 ## Unit test: reliable channel
 
@@ -57,3 +57,13 @@ SIM_FPS_GUEST=55 bash sim/run_pokemon_wireless.sh 20 0.02 4000 2000 47150   # gu
 ```
 
 `poke_rfu_sim.c` models what Pokémon FireRed/Emerald do in the wireless trade room (the "MSC" mode of `link_rfu_2.c` and librfu, from the pret decompilations). The parent sends with `SEND_DATAW`/`RTX_WAIT` once per frame and skips the frame when not acknowledged. The child answers every adapter event and keeps the game's **20-slot receive queue**, which is fatal when full, like in the real game. Extra variables: `SIM_FPS_HOST`, `SIM_FPS_GUEST` (emulated frame rates), `RFU_SRC` (path to an alternative `rfu.c`, to compare versions), `OUTNAME` (log name prefix).
+
+### Kirby & the Amazing Mirror (MultiSio)
+
+```bash
+bash sim/run_kirby.sh 20 0.02 25000 10000
+LINK_STALL_MS=1500 LINK_STALL_EVERY_MS=6000 bash sim/run_kirby.sh 30 0.02 20000 8000 47410
+SIM_FPS_GUEST=58 bash sim/run_kirby.sh 20 0.02 20000 8000 47420   # guest slower than host
+```
+
+`kirby_sim.c` runs a C port of Nintendo's MultiSio library (`src/multi_sio.c` of the [katam](https://github.com/jiangzhengwenjz/katam) decompilation, Timer 3 paced master, serial IRQ slave) and of Kirby's link code (`src/multi_08030C94.c`): connection, the master's world data sent in 16-byte chunks with a stop-and-wait counter, the `0x20/0x22/0x40/0x41/0x42` handshake with its timeouts, the lockstep start check (`sub_08030D4C`) and then the lockstep itself (frame number + 8 frames of keys per packet, stalls, errors 3 to 8). The first argument is the seconds of gameplay. Each side checks that every key it consumes for the other player is the one pressed on that frame, and both print a hash of the game state at lockstep frame 600: the script prints `STATE MATCH` when they agree. Extra variables: `SIM_FPS_HOST`, `SIM_FPS_GUEST`, `SIM_DEBUG=1` (handshake and start-up trace). Use port bases at least 10 apart to run several at once.

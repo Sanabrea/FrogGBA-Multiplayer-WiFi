@@ -220,6 +220,15 @@ CPU_ALERT_TYPE timer_control_high(u8 timer_number, u32 value)
       pIO_REG(REG_TM0D + (timer_number << 1)) = 0x10000 - timer_reload;
 
       timer_reload <<= tm->prescale;
+
+      // Kirby link mode (host): Timer 3 paces the MultiSio master, one word
+      // per tick. Shorter ticks get each packet out in ~1/3 frame, which
+      // the WiFi latency budget needs (see serial_msio.c). The library
+      // restarts the timer on every tick, so only the start is shortened.
+      if ((timer_number == 3) && (serial_mode == SERIAL_MODE_SERIAL_MSIO) &&
+          (tm->status == TIMER_PRESCALE) && (tm->prescale == 0) && (tm->irq == TIMER_TRIGGER_IRQ))
+        timer_reload /= serialmsio_timer3_speedup();
+
       tm->count = timer_reload;
 
       if (timer_number < 2)

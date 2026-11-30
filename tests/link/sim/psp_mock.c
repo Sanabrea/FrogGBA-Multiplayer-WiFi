@@ -17,14 +17,40 @@
 #include "pspnet_adhocctl.h"
 #include "psputility.h"
 #include "pspwlan.h"
-#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <sys/socket.h>
 #include <time.h>
-#include <unistd.h>
 #include <sys/stat.h>
 #include "psprtc.h"
+#ifdef _WIN32
+/* Windows (e.g. zig cc -target x86_64-windows-gnu): Winsock + Win32 timers. */
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <io.h>
+#include <process.h>
+#include <mmsystem.h>
+#define getpid _getpid
+#undef MAX_PATH
+#define MAX_PATH 512   /* windows.h redefines it: keep common.h's size */
+typedef int socklen_t;
+#define MSG_DONTWAIT 0
+#define close_socket(s) closesocket(s)
+#ifndef SIO_UDP_CONNRESET
+#define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
+#endif
+static void mock_usleep(u32 us) {
+  if (us < 1000) { Sleep(0); return; }
+  Sleep(us / 1000);
+}
+#define usleep(us) mock_usleep(us)
+#else
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#define close_socket(s) close(s)
+#define O_BINARY 0
+#endif
 
 static int my_id = 1;
 static int port_base = 47000;
@@ -40,9 +66,31 @@ typedef struct { u8 data[2048]; int len; int port; u32 at; } qpkt;
 #define QMAX 8192
 static qpkt *queue; static int qn;
 
+#ifdef _WIN32
+static u32 mono_us(void) {
+  static LARGE_INTEGER f; LARGE_INTEGER c;
+  if (!f.QuadPart) QueryPerformanceFrequency(&f);
+  QueryPerformanceCounter(&c);
+  return (u32)((u64)c.QuadPart * 1000000ull / (u64)f.QuadPart);
+}
+#else
 static u32 mono_us(void) {
   struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
   return (u32)((u64)ts.tv_sec * 1000000ull + ts.tv_nsec / 1000);
+}
+#endif
+
+// Monotonic microseconds (64 bit) for the simulators' frame pacing.
+u64 mock_now_us(void) {
+#ifdef _WIN32
+  static LARGE_INTEGER f; LARGE_INTEGER c;
+  if (!f.QuadPart) QueryPerformanceFrequency(&f);
+  QueryPerformanceCounter(&c);
+  return (u64)c.QuadPart * 1000000ull / (u64)f.QuadPart;
+#else
+  struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (u64)ts.tv_sec * 1000000ull + ts.tv_nsec / 1000;
+#endif
 }
 
 static void mock_init_env(void) {
@@ -59,6 +107,9 @@ static void mock_init_env(void) {
   s = getenv("LINK_STALL_EVERY_MS"); if (s) stall_every_us = atoi(s) * 1000;
   s = getenv("LINK_RATE");      if (s && atoi(s) > 0) rate_gap = 1000000 / atoi(s);
   srand(1000 + my_id * 77 + (unsigned)getpid());
+#ifdef _WIN32
+  { WSADATA w; WSAStartup(MAKEWORD(2, 2), &w); timeBeginPeriod(1); }
+#endif
   queue = calloc(QMAX, sizeof(qpkt));
 }
 
@@ -68,7 +119,7 @@ static void flush_queue(void) {
     if ((s32)(now - queue[i].at) >= 0) {
       struct sockaddr_in a; memset(&a, 0, sizeof a);
       a.sin_family = AF_INET; a.sin_port = htons(queue[i].port); a.sin_addr.s_addr = htonl(0x7F000001);
-      sendto(sock, queue[i].data, queue[i].len, 0, (struct sockaddr *)&a, sizeof a);
+      sendto(sock, (const char *)queue[i].data, queue[i].len, 0, (struct sockaddr *)&a, sizeof a);
     } else queue[j++] = queue[i];
   }
   qn = j;
@@ -111,11 +162,17 @@ int sceNetAdhocPdpCreate(unsigned char *mac, unsigned short port, unsigned int b
   memset(&a, 0, sizeof a);
   a.sin_family = AF_INET; a.sin_port = htons(port_base + mac[5]); a.sin_addr.s_addr = htonl(0x7F000001);
   if (bind(sock, (struct sockaddr *)&a, sizeof a) < 0) { perror("bind"); return -1; }
+#ifdef _WIN32
+  { u_long one = 1; BOOL no = FALSE; DWORD br = 0;
+    ioctlsocket(sock, FIONBIO, &one);
+    WSAIoctl(sock, SIO_UDP_CONNRESET, &no, sizeof no, NULL, 0, &br, NULL, NULL); }
+#else
   fcntl(sock, F_SETFL, O_NONBLOCK);
+#endif
   return 1;
 }
 
-int sceNetAdhocPdpDelete(int id, int unk1) { (void)id; (void)unk1; if (sock >= 0) close(sock); sock = -1; return 0; }
+int sceNetAdhocPdpDelete(int id, int unk1) { (void)id; (void)unk1; if (sock >= 0) close_socket(sock); sock = -1; return 0; }
 
 int sceNetAdhocPdpSend(int id, unsigned char *dest, unsigned short port, void *data, unsigned int len,
                        unsigned int timeout, int nonblock) {
@@ -147,11 +204,11 @@ int sceNetAdhocPdpSend(int id, unsigned char *dest, unsigned short port, void *d
 
 int sceNetAdhocPdpRecv(int id, unsigned char *src, unsigned short *port, void *data, void *dataLength,
                        unsigned int timeout, int nonblock) {
-  struct sockaddr_in a; socklen_t al = sizeof a; int *len = dataLength; ssize_t r;
+  struct sockaddr_in a; socklen_t al = sizeof a; int *len = dataLength; int r;
   (void)id; (void)timeout; (void)nonblock;
   if (sock < 0) return -1;
   flush_queue();
-  r = recvfrom(sock, data, *len, MSG_DONTWAIT, (struct sockaddr *)&a, &al);
+  r = (int)recvfrom(sock, (char *)data, *len, MSG_DONTWAIT, (struct sockaddr *)&a, &al);
   if (r < 0) return (int)0x80410709;   // WOULD_BLOCK
   memset(src, 0, 6); src[0] = 0x02; src[5] = (u8)(ntohs(a.sin_port) - port_base);
   *port = 0x4C4B; *len = (int)r; mock_recv++;
@@ -171,7 +228,7 @@ void mock_pump(void) { if (sock >= 0) flush_queue(); }
 u32 reg[64];
 char main_path[MAX_PATH] = ".";
 SceUID sceIoOpen(const char *file, int flags, int mode) {
-  int f = O_WRONLY | ((flags & PSP_O_CREAT) ? O_CREAT : 0) | ((flags & PSP_O_APPEND) ? O_APPEND : 0) | ((flags & PSP_O_TRUNC) ? O_TRUNC : 0);
+  int f = O_WRONLY | O_BINARY | ((flags & PSP_O_CREAT) ? O_CREAT : 0) | ((flags & PSP_O_APPEND) ? O_APPEND : 0) | ((flags & PSP_O_TRUNC) ? O_TRUNC : 0);
   return open(file, f, mode);
 }
 int sceIoWrite(SceUID fd, const void *data, unsigned size) { return (int)write(fd, data, size); }

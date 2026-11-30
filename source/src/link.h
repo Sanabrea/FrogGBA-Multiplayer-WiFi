@@ -23,7 +23,8 @@
 #define LINK_MODE_POKE       2   // Link cable, Pokemon Gen3 protocol
 #define LINK_MODE_AW1        3   // Link cable, Advance Wars 1 protocol
 #define LINK_MODE_AW2        4   // Link cable, Advance Wars 2 protocol
-#define LINK_MODE_COUNT      5
+#define LINK_MODE_MSIO       5   // Link cable, Nintendo MultiSio library (Kirby)
+#define LINK_MODE_COUNT      6
 
 extern u32 option_link_mode;
 
@@ -38,6 +39,9 @@ extern u32 netplay_num_clients;
 
 // Called after a ROM is loaded (used by the Auto mode).
 void link_game_loaded(const char *game_code, const char *game_title);
+
+// Game code (4 chars) of the loaded ROM, "" if none.
+const char *link_local_game_code(void);
 
 // Called on GBA reset / savestate load to reset the serial state machines.
 void link_reset_serial(void);

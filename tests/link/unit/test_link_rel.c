@@ -77,6 +77,8 @@ static int cmpu(const void *a, const void *b){ uint32_t x=*(const uint32_t*)a, y
 
 // period_ms: one burst of `per` messages every period_ms per side.
 // immediate: send each message right away (RFU style) instead of per frame.
+//   2 = right away with copies of the recent unacked ones (Kirby style,
+//   rel_collect_redundant).
 static int run(const char *name, double l, double d, int bl, int jit, uint32_t rate,
                uint32_t msgs, int period_ms, int per, int immediate) {
   int e, i, j; uint32_t t = 0, full_events = 0;
@@ -92,7 +94,10 @@ static int run(const char *name, double l, double d, int bl, int jit, uint32_t r
           uint8_t b[REL_MAX_PAYLOAD]; uint16_t len; make(e, txi[e], b, &len);
           if (rel_push(&ep[e], b, len) == 0) {
             push_t[e][txi[e]] = now; txi[e]++;
-            if (immediate) send_data(e, 1, 1);
+            if (immediate == 2) {
+              uint32_t n = rel_collect_redundant(&ep[e], now, pay, DGRAM_PAYLOAD, 6);
+              if (n) put(1-e, pay, (uint16_t)n);
+            } else if (immediate) send_data(e, 1, 1);
           } else { full_events++; break; }
         }
       }
@@ -138,6 +143,11 @@ int main(void) {
   ok &= run("9/frame PSP-like 5% loss",            0.05, 0.00, 25000, 20000, 200, 40000, 16, 9, 0);
   printf("-- RFU-like: immediate send --\n");
   ok &= run("immediate 1/4ms PSP-like 5%",         0.05, 0.00, 25000, 20000, 200, 20000,  4, 1, 1);
+  printf("-- Kirby-like: 1 msg/frame, immediate vs immediate + redundant copies --\n");
+  ok &= run("1/frame immediate, PSP-like 5%",      0.05, 0.00, 25000, 20000, 200, 20000, 16, 1, 1);
+  ok &= run("1/frame redundant, PSP-like 5%",      0.05, 0.00, 25000, 20000, 200, 20000, 16, 1, 2);
+  ok &= run("1/frame redundant, 15% loss + dup",   0.15, 0.05, 25000, 30000, 200, 20000, 16, 1, 2);
+  ok &= run("1/frame redundant, 30% loss",         0.30, 0.00, 25000, 20000, 200, 10000, 16, 1, 2);
   printf("-- Stress --\n");
   ok &= run("1 msg/ms, 5% loss, reorder 30ms",     0.05, 0.05,  2000, 30000,   0, 30000,  1, 1, 0);
   ok &= run("wraparound 70000 msgs, 3% loss",      0.03, 0.01,  3000,  3000,   0, 70000,  4, 1, 0);

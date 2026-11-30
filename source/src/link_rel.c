@@ -159,6 +159,71 @@ uint32_t rel_collect(rel_chan_t *c, uint32_t now, uint8_t *buf,
   return used;
 }
 
+uint32_t rel_collect_redundant(rel_chan_t *c, uint32_t now, uint8_t *buf,
+                               uint32_t max_bytes, uint32_t max_copies)
+{
+  uint32_t used = 0;
+  uint32_t candidates = 0;
+  uint16_t seq, first;
+
+  if (!rel_has_unsent(c))
+    return 0;
+
+  // Sent but not acknowledged (nor SACKed) messages inside the receive
+  // window: take the most recent max_copies of them.
+  for (seq = c->base_seq; seq != c->next_seq; seq++)
+  {
+    rel_slot_t *slot = &c->slots[seq & REL_MASK];
+    if (!slot->sent || ((uint16_t)(seq - c->base_seq) >= REL_RXWIN))
+      break;
+    if (!slot->sacked)
+      candidates++;
+  }
+
+  first = c->base_seq;
+  for (seq = c->base_seq; (seq != c->next_seq) && (candidates > max_copies); seq++)
+  {
+    if (!c->slots[seq & REL_MASK].sacked)
+      candidates--;
+    first = seq + 1;
+  }
+
+  for (seq = first; seq != c->next_seq; seq++)
+  {
+    rel_slot_t *slot = &c->slots[seq & REL_MASK];
+
+    if (!slot->sent || ((uint16_t)(seq - c->base_seq) >= REL_RXWIN))
+      break;
+    if (slot->sacked)
+      continue;
+    if (used + REL_REC_HDR + slot->len > max_bytes)
+      break;
+
+    used += write_record(buf + used, seq, slot);
+    c->stat_copies++;
+  }
+
+  // Then the new messages, as rel_collect() would send them.
+  for (seq = c->base_seq; seq != c->next_seq; seq++)
+  {
+    rel_slot_t *slot = &c->slots[seq & REL_MASK];
+
+    if ((uint16_t)(seq - c->base_seq) >= REL_RXWIN)
+      break;
+    if (slot->sent)
+      continue;
+    if (used + REL_REC_HDR + slot->len > max_bytes)
+      break;
+
+    used += write_record(buf + used, seq, slot);
+    slot->sent = 1;
+    slot->last_tx = now;
+    slot->tx_count = 1;
+  }
+
+  return used;
+}
+
 uint32_t rel_sack_mask(const rel_chan_t *c)
 {
   uint32_t mask = 0;

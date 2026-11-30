@@ -9,11 +9,12 @@ This document explains how FrogGBA links two PSPs so that two GBA games think th
 - [5. Link port emulation (`serial.c`)](#5-link-port-emulation-serialc)
 - [6. Pokémon cable mode (`serial_proto.c`)](#6-pokémon-cable-mode-serial_protoc)
 - [7. Wireless Adapter mode (`rfu.c`)](#7-wireless-adapter-mode-rfuc)
-- [8. Integration with the emulator](#8-integration-with-the-emulator)
-- [9. Saving during a link session](#9-saving-during-a-link-session)
-- [10. Diagnostics](#10-diagnostics)
-- [11. Known limitations](#11-known-limitations)
-- [12. Source map](#12-source-map)
+- [8. Kirby cable mode (`serial_msio.c`)](#8-kirby-cable-mode-serial_msioc)
+- [9. Integration with the emulator](#9-integration-with-the-emulator)
+- [10. Saving during a link session](#10-saving-during-a-link-session)
+- [11. Diagnostics](#11-diagnostics)
+- [12. Known limitations](#12-known-limitations)
+- [13. Source map](#13-source-map)
 
 ---
 
@@ -58,7 +59,7 @@ flowchart TB
 | Transport | `link.c` | Brings up the PSP network stack, joins the ad-hoc group, pairs HOST and GUEST, negotiates the mode, runs the session, sends and receives datagrams. |
 | Reliable channel | `link_rel.c` | Exactly-once, in-order delivery of protocol messages over lossy datagrams. No PSP dependencies, so it is unit tested on a PC. |
 | Link port | `serial.c` | Emulates the GBA serial registers and schedules serial events. Dispatches to the active protocol. |
-| Protocols | `serial_proto.c`, `rfu.c` | Pokémon and Advance Wars cable protocols, and the Wireless Adapter. Ported from gpSP. |
+| Protocols | `serial_proto.c`, `rfu.c`, `serial_msio.c` | Pokémon and Advance Wars cable protocols and the Wireless Adapter (ported from gpSP), and the MultiSio cable protocol used by Kirby & the Amazing Mirror (this fork). |
 | Diagnostics | `link_log.c` | Optional `link_log.txt` with events and a status line per second. |
 | Saving | `memory.c` | Background Memory Stick writes while a session is open. |
 
@@ -83,7 +84,7 @@ Every datagram starts with a 20-byte header:
 |---|---|---|
 | 0 | 4 | Magic `FGL1` (0x46474C31) |
 | 4 | 1 | Type: 1 HELLO, 2 JOIN, 3 WELCOME, 4 DATA, 5 ACK, 6 PING, 7 BYE |
-| 5 | 1 | Link protocol version (currently **3**). Datagrams with a different version are ignored. |
+| 5 | 1 | Link protocol version (currently **4**). Datagrams with a different version are ignored. |
 | 6 | 2 | Session id (random, chosen by the HOST) |
 | 8 | 2 | Sequence (unused by DATA; records carry their own) |
 | 10 | 2 | Cumulative ACK: next message sequence expected |
@@ -131,6 +132,7 @@ If the GUEST's JOIN or the HOST's WELCOME is lost, the HELLO/JOIN keep repeating
 
 - **Wireless Adapter mode** is latency sensitive, so each message is sent immediately in its own datagram.
 - **Cable modes** tolerate latency, so messages are packed and sent once per frame (up to 2 datagrams per frame), which keeps the packet rate low. The PSP ad-hoc link only sustains a few hundred small packets per second.
+- **Kirby mode** sends one message per frame (the game's packet), right away, and every datagram also carries copies of the recent messages that are not acknowledged yet (see [section 4](#4-the-reliable-channel-link_relc)). A lost datagram is then repaired by the next one, 16 ms later, instead of by a re-send one round trip later.
 
 ## 4. The reliable channel (`link_rel.c`)
 
@@ -142,6 +144,7 @@ Lost datagrams are fatal to the link protocols: a missing Pokémon block breaks 
 - **Adaptive timeout.** The retransmission timeout (RTO) follows the measured round-trip time (RFC 6298 style: smoothed RTT + 4×variance), clamped to 120 ms…2 s. It starts at 250 ms. Samples use **Karn's rule**: messages that were re-sent or already SACKed are never sampled.
 - **Back-off.** If the oldest message keeps timing out, the RTO doubles, up to 16 times. A slow link doesn't turn into a retransmission storm. Holes reported by SACK (a later message arrived, this one didn't) are re-sent after half an RTO (minimum 40 ms) without back-off.
 - **Duplicates** are discarded, and messages are delivered to the protocol layer **exactly once, in order**.
+- **Redundant copies** (`rel_collect_redundant`, Kirby mode): each new message is sent together with copies of up to 6 recent unacknowledged ones. The copies don't touch the re-send timers, so the normal re-send path stays as a fallback. In the unit test with 5% loss, the 99th percentile latency of one message per frame drops from 160 ms to 56 ms.
 
 The status line *resent: N* in the menu is the number of re-sent messages, a quick indicator of WiFi quality.
 
@@ -156,6 +159,7 @@ The **mode** chosen at connection time (`serial_mode`) selects which protocol ha
 | `SERIAL_MODE_SERIAL_POKE` | `serial_proto.c`, Pokémon multiplayer protocol |
 | `SERIAL_MODE_SERIAL_AW1` / `AW2` | `serial_proto.c`, Advance Wars protocols |
 | `SERIAL_MODE_RFU` | `rfu.c`, Wireless Adapter |
+| `SERIAL_MODE_SERIAL_MSIO` | `serial_msio.c`, Nintendo's MultiSio library (Kirby & the Amazing Mirror) |
 | `SERIAL_MODE_DISABLED` | No session: the link port behaves as with nothing plugged in |
 
 ## 6. Pokémon cable mode (`serial_proto.c`)
@@ -195,14 +199,65 @@ The result: the game may slow down for a moment when WiFi hiccups, but it no lon
 
 FrogGBA has a speed hack that runs timers 2 and 3 faster at the 1024-cycle prescaler. librfu times its handshakes with those timers, so the hack is **disabled while a link session is open**.
 
-## 8. Integration with the emulator
+## 8. Kirby cable mode (`serial_msio.c`)
+
+Kirby & the Amazing Mirror doesn't have a protocol of its own like Pokémon: it uses **MultiSio**, Nintendo's multi-play communication library from the AGB SDK. Its source is known from the [katam decompilation](https://github.com/jiangzhengwenjz/katam) (`src/multi_sio.c`, `asm/multi_sio_asm.s`), and the European ROM (`B8KP`) contains the same library (`MultiSio4Sio32Load020820`).
+
+### The MultiSio library
+
+- Multiplayer mode, 115200 bps. Once per frame the game calls `MultiSioMain()`, which builds a **packet** of 14 halfwords: frame counter + flags, checksum, 20 bytes of game data, 2 "overrun" words.
+- The master sends one word per **Timer 3** interrupt, 16 per frame: the sync word `0xFEFE`, then the packet. Every GBA shifts out its own word in the same transfer.
+- Each receiver stores the words after a sync word; when word 11 arrives the packet is complete. A sync word is only accepted after a complete packet, so `0xFEFE` may appear inside the data. Once per frame the game checks the last complete packet of each player (the 12 checked words must add up to `0xFFF1`).
+
+### What Kirby sends
+
+Kirby runs a **lockstep** (`sub_08030E44` / `sub_08030FE0` in the decompilation): each packet carries the sender's frame number and the keys of its **last 8 frames**; every GBA uses everybody's keys of the frame 5 frames back, so the input delay is 5 frames. When a player's keys are late the game **stalls** (skips its logic for a frame), and it gives up after 16 stalled frames in a row. Before playing, the master sends its world data in 16-byte chunks with a stop-and-wait counter, and the players go through a handshake (`0x20/0x22/0x40/0x41/0x42`, where the slave's `0x42` is a single-frame pulse).
+
+### Emulation
+
+Same idea as the Pokémon mode: each PSP plays the other GBA.
+
+- **Capture.** Every word our game shifts out is parsed exactly like the MultiSio receiver does. Each complete packet with a valid checksum is sent as one 32-byte message (`MSI1` header + flags + 12 words).
+- **Playback.** The other player's packets are queued and played back to our game as a proper word stream (sync word + packet) in that player's `SIOMULTI` slot. On the HOST (master) every transfer started by the game gets the next word; on the GUEST (slave) a fake master raises the transfers and serial IRQs while the host's game runs its master (the host reports it in its messages).
+- **One packet per game frame.** At most one packet of the other player completes between two of our game's sync words (two `MultiSioMain()` calls), as on hardware. Otherwise the game only sees the last one and could miss a one-frame state.
+- **Faster transfers.** On a cable a packet reaches the other GBA while it is being sent. Here it must be sent completely, cross the WiFi and be played back, so the transfers run **3 times faster** than on hardware: on the host, Timer 3 ticks are shortened while it paces MultiSio (`main.c`); on the guest, the fake master is faster. A packet leaves and is played back in about 1/3 of a frame. (A tick must stay longer than one emulated 2-player transfer, 5242 cycles, so 3x is the limit.)
+- **Catching up.** When packets pile up after a WiFi hiccup, consecutive packets with the same game data are merged, and Kirby's lockstep packets jump to the newest one (up to 6 skipped: each one repeats the previous 8 frames of keys). With no new packet for two frames, the last one is played again, which is what the game sees anyway when the other GBA has a lag frame.
+
+### Start-up
+
+Ten frames after starting the lockstep (`sub_08030D4C`), each game must already hold the other player's keys for its own frame − 5, or the link fails. On a cable both start within a frame of each other. Over WiFi the master learns about the slave's last handshake step one trip later, so it starts later, and the slave would check too early. Measured in the simulator with about 30 ms per direction, that failed almost every time. Two things fix it, only during the first 12 frames of a lockstep (detected from the frame numbers in the packets):
+
+- **Start-up wait.** Our emulator doesn't run more than 2 frames ahead of the newest frame received from the other player. It waits at the end of the frame, like for a stall.
+- **Just-in-time playback.** The game sets its stall threshold at that check, from how many frames of the other player it holds then. The more it holds, the sooner it stalls later. So during the start-up the packet with the frame needed next is played (2 frames behind ours), not the newest. With 2 frames the game only stalls when a frame it needs is really missing. Not less: with a threshold of 1 the game's own ring buffer gets corrupted when it runs dry (it marks the newest entry as invalid).
+
+### Long WiFi stalls
+
+If nothing arrives from the other PSP for 6 frames while both games are linked, the emulator **waits at the end of the frame** (servicing the network) until the other PSP is heard again, for up to 4 s. The game doesn't run during the wait, so it never counts those frames as stalls. The other PSP, receiving nothing either, waits too; whichever stopped first gets the other's last messages and resumes, so they can't block each other. After 4 s the other PSP is considered gone and the game is left to notice it (communication error).
+
+### Results in the simulator
+
+`tests/link/sim/kirby_sim.c` runs the MultiSio library and Kirby's link code ported from the decompilation (connection, world data transfer, handshake, lockstep start and 15 to 30 s of play), on top of the real link sources, and checks every key consumed and the game state on both sides:
+
+| Simulated WiFi | Result | Game stalls |
+|---|---|---|
+| 3 ms, no loss | pass | 0% |
+| 12 ms + 6 ms jitter, 1% loss | pass | 0.2% |
+| 25 ms + 10 ms jitter, 2% loss | pass | ~5% |
+| 20 ms + 8 ms jitter, 10% loss | pass | ~5% |
+| 20 ms, 1.5 s outage every 6 s | pass | ~1% |
+| 45 ms + 15 ms jitter, 2% loss | pass | ~22% |
+| one PSP at 57-58 fps | pass | ~4% |
+
+The stalls are the game's own lockstep waiting for keys that are late: the game slows down a little, it doesn't break.
+
+## 9. Integration with the emulator
 
 - **CPU loop (`main.c`).** While a session is open, serial events are part of the cycle scheduler (`serial_next_event()` / `update_serial()`), and the serial IRQ is raised like any other interrupt. `link_frame_update()` is called once per frame from the vblank path.
 - **Polling during waits.** When the game busy-waits on the Wireless Adapter, the network is polled at most once per ~1 ms of emulated time (16384 cycles), so answers arrive without hurting performance.
 - **Menu.** While the FrogGBA menu is open, the network keeps being serviced (`link_menu_tick()`), but the game is paused. The other console waits, which is why opening the menu during a trade isn't recommended.
 - **Exiting FrogGBA** closes the session (`link_shutdown()`, which also tells the other PSP). **Loading a save state** restarts the link protocol state, which isn't part of save states, so avoid it in the middle of a link activity.
 
-## 9. Saving during a link session
+## 10. Saving during a link session
 
 FrogGBA writes the game's save memory (SRAM/Flash/EEPROM) to the Memory Stick a few frames (`WRITE_BACKUP_DELAY` = 10) after the game stops writing to it. That write is **synchronous** and can take one to several seconds on a Memory Stick, and the emulator freezes meanwhile. Pokémon saves right after a link battle or trade. The other console keeps running, sees silence, and the link breaks: one player ends up taken out of the room.
 
@@ -215,20 +270,21 @@ Since multiplayer v5, **while a link session is open**:
 
 Outside link sessions the original synchronous behavior is unchanged.
 
-## 10. Diagnostics
+## 11. Diagnostics
 
 With *Debug log* on, `link_log.c` writes `link_log.txt`. It records connection steps, protocol events (handshakes, timeouts, queue overflows, Wireless Adapter commands), and every second a status block with CPU, link register, protocol and network counters (RTT, re-sends, unacknowledged messages, time since the last packet). Comparing both PSPs' logs side by side is the main debugging tool. It is buffered in RAM, written in large chunks and rate-limited, so it doesn't slow the game down. See [DEBUG_LOG.md](DEBUG_LOG.md).
 
-## 11. Known limitations
+## 12. Known limitations
 
 - **Two consoles only.**
-- **Only emulated protocols link:** Pokémon Gen3 cable, Advance Wars 1/2 cable, and the Wireless Adapter. Generic cable games (Mario Kart Super Circuit, Four Swords, single-pak downloads, GameCube link) don't.
+- **Only emulated protocols link:** Pokémon Gen3 cable, Advance Wars 1/2 cable, Kirby & the Amazing Mirror (MultiSio), and the Wireless Adapter. Generic cable games (Mario Kart Super Circuit, Four Swords, single-pak downloads, GameCube link) don't. Kirby's single-pak download play (sub-games with one cartridge) isn't supported either: both PSPs need the ROM.
 - **WiFi quality matters.** Interference shows up as latency. The reliable channel and flow control keep the games consistent, but a long outage (several seconds) still exceeds the games' own timeouts.
 - **Wireless Adapter mode is beta.** Only Pokémon FireRed has been tested on hardware.
+- **Kirby mode is beta.** Tested in the PC simulator only. The game slows down a little when the WiFi is slow (its own lockstep stalls).
 - **Fast forward and pausing** desynchronize the two games' pace and should be avoided during link activities.
 - **PPSSPP** hasn't been tested.
 
-## 12. Source map
+## 13. Source map
 
 | File | Origin | Notes |
 |---|---|---|
@@ -238,7 +294,8 @@ With *Debug log* on, `link_log.c` writes `link_log.txt`. It records connection s
 | `source/src/serial.c`, `serial.h` | gpSP (libretro), adapted | Link port registers and scheduling |
 | `source/src/serial_proto.c` | gpSP (libretro), adapted | Pokémon and Advance Wars cable protocols, 256-block queue, diagnostics |
 | `source/src/rfu.c` | gpSP (libretro), extended | Wireless Adapter HLE + flow control for the PSP transport |
-| `source/src/main.c` | FrogGBA, modified | Serial events in the CPU loop, frame hook, shutdown |
+| `source/src/serial_msio.c` | New | MultiSio cable protocol (Kirby & the Amazing Mirror): capture, playback, start-up assist, waits |
+| `source/src/main.c` | FrogGBA, modified | Serial events in the CPU loop, frame hook, shutdown, faster Timer 3 in Kirby mode (host) |
 | `source/src/memory.c`, `memory.h` | FrogGBA, modified | Link register access, background save thread |
 | `source/src/gui.c` | FrogGBA, modified | *Link cable (ad-hoc)* submenu |
 | `source/Makefile` | FrogGBA, modified | New objects; links `pspnet`, `pspnet_adhoc`, `pspnet_adhocctl`, `psputility`, `pspwlan` |

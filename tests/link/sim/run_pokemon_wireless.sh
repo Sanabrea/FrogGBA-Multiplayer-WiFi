@@ -5,10 +5,10 @@ set -e
 cd "$(dirname "$0")"
 SRC="$(cd ../../../source/src && pwd)"
 B=$(mktemp -d)
-cp $SRC/link.c $SRC/link.h $SRC/link_rel.c $SRC/link_rel.h $SRC/link_log.c $SRC/link_log.h $SRC/serial.c $SRC/serial.h $SRC/serial_proto.c $SRC/rfu.c $B/
+cp $SRC/link.c $SRC/link.h $SRC/link_rel.c $SRC/link_rel.h $SRC/link_log.c $SRC/link_log.h $SRC/serial.c $SRC/serial.h $SRC/serial_proto.c $SRC/serial_msio.c $SRC/rfu.c $B/
 [ -n "$RFU_SRC" ] && cp "$RFU_SRC" $B/rfu.c
 cp mock/*.h psp_mock.c poke_rfu_sim.c $B/
-gcc -O1 -g -w -I$B -fsanitize=address,undefined -o $B/sim $B/poke_rfu_sim.c $B/psp_mock.c $B/link.c $B/link_rel.c $B/link_log.c $B/serial.c $B/serial_proto.c $B/rfu.c
+gcc -O1 -g -w -I$B -fsanitize=address,undefined -o $B/sim $B/poke_rfu_sim.c $B/psp_mock.c $B/link.c $B/link_rel.c $B/link_log.c $B/serial.c $B/serial_proto.c $B/serial_msio.c $B/rfu.c
 set +e
 export LINK_LOSS=${2:-0} LINK_DELAY_US=${3:-3000} LINK_JITTER_US=${4:-0} LINK_PORTBASE=${5:-47100} LINK_RATE=${LINK_RATE:-0} LINK_STALL_MS=${LINK_STALL_MS:-0} LINK_STALL_EVERY_MS=${LINK_STALL_EVERY_MS:-0}
 mkdir -p $B/host $B/guest

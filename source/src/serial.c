@@ -89,6 +89,7 @@ void serial_reset(void)
 {
   serial_irq_cycles = 0;
   serialproto_reset();
+  serialmsio_reset();
   rfu_reset();
 }
 
@@ -211,6 +212,8 @@ CPU_ALERT_TYPE write_siocnt(u16 value)
           serialpoke_master_send();
         else if (serial_mode == SERIAL_MODE_SERIAL_AW1 || serial_mode == SERIAL_MODE_SERIAL_AW2)
           serialaw_master_send();
+        else if (serial_mode == SERIAL_MODE_SERIAL_MSIO)
+          serialmsio_master_send();
       }
       break;
 
@@ -264,6 +267,13 @@ bool update_serial(unsigned cycles)
       if (serialaw_update(cycles))
         return true;
       break;
+    case SERIAL_MODE_SERIAL_MSIO:
+      if (serialmsio_update(cycles))
+      {
+        link_ctr.sio_irq++;
+        return true;
+      }
+      break;
   }
 
   if (serial_irq_cycles)
@@ -311,6 +321,9 @@ void serial_frame_update(void)
     case SERIAL_MODE_SERIAL_POKE:
       serialpoke_frame_update();
       break;
+    case SERIAL_MODE_SERIAL_MSIO:
+      serialmsio_frame_update();
+      break;
   }
 }
 
@@ -327,6 +340,9 @@ void serial_net_receive(const void *buf, size_t len, uint16_t client_id)
     case SERIAL_MODE_SERIAL_AW1:
     case SERIAL_MODE_SERIAL_AW2:
       serialaw_net_receive(buf, len, client_id);
+      break;
+    case SERIAL_MODE_SERIAL_MSIO:
+      serialmsio_net_receive(buf, len, client_id);
       break;
   }
 }

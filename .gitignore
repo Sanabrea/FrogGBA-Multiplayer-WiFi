@@ -40,3 +40,5 @@ buildlog.txt
 .Trashes
 ehthumbs.db
 Thumbs.db
+# Link simulator logs (tests/link/sim/run_*.sh)
+tests/link/sim/logs_out/

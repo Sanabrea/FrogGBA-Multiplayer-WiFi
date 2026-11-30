@@ -50,6 +50,19 @@ typedef struct
   u32 poke_nopeer;     // Cable mode: blocks completed without peer data
   u32 poke_rx_data;    // Cable mode: data packets received
   u32 poke_tx_data;    // Cable mode: data packets sent
+  u32 msio_tx;         // Kirby mode: valid packets of our game sent
+  u32 msio_tx_bad;     // Kirby mode: packets of our game with a bad checksum (not sent)
+  u32 msio_rx;         // Kirby mode: packets received from the peer
+  u32 msio_rx_bad;     // Kirby mode: malformed messages
+  u32 msio_fed;        // Kirby mode: peer packets played to our game
+  u32 msio_merged;     // Kirby mode: queued peer packets merged (same game data)
+  u32 msio_skipped;    // Kirby mode: stale peer packets skipped (queue catch up)
+  u32 msio_repeated;   // Kirby mode: last peer packet played again (none new)
+  u32 msio_drops;      // Kirby mode: peer packets dropped (queue full)
+  u32 msio_q_max;      // Kirby mode: deepest receive queue seen
+  u32 msio_slave_xfers;// Kirby mode: fake master transfers (guest)
+  u32 msio_waits;      // Kirby mode: frames where the emulator waited for the peer
+  u32 msio_wait_ms;    // Kirby mode: total time waited
 } link_counters_t;
 
 extern link_counters_t link_ctr;

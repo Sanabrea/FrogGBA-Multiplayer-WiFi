@@ -119,6 +119,29 @@ S ctr nrm=0 mul=540 irq=540 clk=0 | rfu cs=0 st=0 cl=0 bc=0 cmd=0 err=0 wait=0 e
 | `drop` | Blocks dropped (queue full) |
 | `sirq` | GUEST: fake master interrupts raised |
 
+### `S msio` (Kirby mode only)
+
+```
+S msio me=3 peer=1 q=0 seq=389/343 | tx=60 bad=0 rx=60 bad=0 fed=48 merge=9 skip=3 rep=2 drop=0 qmax=6 sxfer=0 | wait=1 (42ms)
+```
+
+| Field | Meaning |
+|---|---|
+| `me` | Our game: bit 0 = making packets (linked), bit 1 = MultiSio master running (HOST) |
+| `peer` | The other game, as it reports it: bit 0 = linked, bit 1 = master running, bit 2 = given up after a long wait |
+| `q` | Packets of the other player waiting to be played back (current value) |
+| `seq=A/B` | Packets sent by us / by the other PSP since the session started |
+| `tx`, `bad` | Valid packets of our game sent / packets with a bad checksum (not sent; normal while the game is not linking) |
+| `rx`, `bad` | Packets received / malformed messages |
+| `fed` | Packets played back to our game |
+| `merge`, `skip` | Queued packets merged (same game data) / skipped (Kirby lockstep packets: older than the newest, or too old during the start-up) |
+| `rep` | Last packet played again (nothing new for two frames) |
+| `drop`, `qmax` | Packets dropped (queue full) / deepest queue seen |
+| `sxfer` | GUEST: fake master transfers |
+| `wait=N (T ms)` | Times the emulator waited at the end of a frame for the other PSP, and for how long in total |
+
+Events: `MSIO lockstep started`, `MSIO waited N ms for the other PSP` (only waits of 100 ms or more), `MSIO start-up: ... giving up`, `MSIO other game started/stopped sending packets`.
+
 ### `S net`
 
 ```

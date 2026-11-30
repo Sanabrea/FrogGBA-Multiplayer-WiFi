@@ -1,0 +1,25 @@
+name: Build EBOOT
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build with the pspdev toolchain (same image as the Dockerfile)
+        run: |
+          docker run --rm -v "$PWD:/project" -w /project/source pspdev/pspdev:latest \
+            sh -c 'make clean >/dev/null 2>&1 || true; make 2>&1'
+          ls -la source/EBOOT.PBP source/FrogGBA.prx
+
+      - name: Upload EBOOT.PBP
+        uses: actions/upload-artifact@v4
+        with:
+          name: FrogGBA-EBOOT
+          path: |
+            source/EBOOT.PBP
+            source/FrogGBA.prx
