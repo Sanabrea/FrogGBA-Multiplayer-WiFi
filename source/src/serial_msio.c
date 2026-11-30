@@ -127,8 +127,10 @@
 #define MSIO_RAW_STALE_FRAMES  60           // Host: forget the guest's word after 1 s
 #define MSIO_RELAY_GAP_CYCLES  35000        // Guest: min cycles between replayed words
 #define MSIO_STARTUP_FRAMES    12           // Kirby: lockstep frames up to its sync check (frame 10)
-#define MSIO_STARTUP_LEAD      2            // ...max frames ahead of the other player
-#define MSIO_STARTUP_TIMEOUT_US 1500000     // ...and how long it may wait in total
+#define MSIO_STARTUP_LEAD      1            // ...max frames ahead of the other player's newest
+                                            // frame received (1 frame of slack for the WiFi's
+                                            // bursts before it is played back just in time)
+#define MSIO_STARTUP_TIMEOUT_US 3000000     // ...and how long it may wait in total
 #define MSIO_STALL_GUARD       8            // Kirby lockstep: our game stalled 8 frames in a row
                                             // (it drops the link after 16): wait for the other
                                             // player's next frame before letting it run on

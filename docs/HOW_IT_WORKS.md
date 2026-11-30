@@ -237,7 +237,7 @@ The MultiSio emulation alone doesn't carry this, so the first test on real PSPs 
 
 Ten frames after starting the lockstep (`sub_08030D4C`), each game must already hold the other player's keys for its own frame − 5, or the link fails. On a cable both start within a frame of each other. Over WiFi the master learns about the slave's last handshake step one trip later, so it starts later, and the slave would check too early. Measured in the simulator with about 30 ms per direction, that failed almost every time. Two things fix it, only during the first 12 frames of a lockstep (detected from the frame numbers in the packets):
 
-- **Start-up wait.** Our emulator doesn't run more than 2 frames ahead of the newest frame received from the other player. It waits at the end of the frame, like for a stall.
+- **Start-up wait.** Our emulator doesn't run more than 1 frame ahead of the newest frame received from the other player. It waits at the end of the frame, like for a stall.
 - **Just-in-time playback.** The game sets its stall threshold at that check, from how many frames of the other player it holds then. The more it holds, the sooner it stalls later. So during the start-up the packet with the frame needed next is played (2 frames behind ours), not the newest. With 2 frames the game only stalls when a frame it needs is really missing. Not less: with a threshold of 1 the game's own ring buffer gets corrupted when it runs dry (it marks the newest entry as invalid).
 
 ### Stall guard

@@ -37,6 +37,9 @@
 #define LINK_PDP_BUFSIZE       0x2000
 
 #define LINK_MAGIC             0x46474C31   // "FGL1"
+// Shown in the menu and the debug log, to check which build each PSP runs.
+#define LINK_BUILD_ID          "MP-WiFi v7 test 6"
+
 #define LINK_PROTO_VERSION     4            // 2: records, adaptive RTO; 3: RFU flow control; 4: MultiSio (Kirby)
 
 #define LINK_HDR_SIZE          20
@@ -149,7 +152,7 @@ static char local_game_title[13] = "";
 static char peer_game_code[5] = "";
 static char peer_game_title[13] = "";
 
-static char status_line1[64] = "Not connected";
+static char status_line1[64] = "Not connected [" LINK_BUILD_ID "]";
 static char status_line2[64] = "";
 
 static u8 rx_buf[LINK_MAX_DGRAM + 16] ALIGN_DATA;
@@ -796,8 +799,8 @@ const char *link_status_line1(void)
   switch (link_state)
   {
     case LINK_STATE_CONNECTED:
-      snprintf(status_line1, sizeof(status_line1), "Connected as %s - %s",
-               link_is_host ? "HOST" : "GUEST", serial_mode_name(serial_mode));
+      snprintf(status_line1, sizeof(status_line1), "Connected as %s - %s [%s]",
+               link_is_host ? "HOST" : "GUEST", serial_mode_name(serial_mode), LINK_BUILD_ID);
       break;
 
     case LINK_STATE_LOST:
@@ -918,6 +921,7 @@ static void link_start_session(int final_mode)
 
   link_log_start(link_is_host ? "HOST" : "GUEST", serial_mode_name(final_mode),
                  local_game_code, local_game_title);
+  LLOG("LINK build %s, link protocol %u", LINK_BUILD_ID, LINK_PROTO_VERSION);
   LLOG("LINK session %04X started. local=%02X:%02X:%02X:%02X:%02X:%02X peer=%02X:%02X:%02X:%02X:%02X:%02X",
        link_session, local_mac[0], local_mac[1], local_mac[2], local_mac[3], local_mac[4], local_mac[5],
        peer_mac[0], peer_mac[1], peer_mac[2], peer_mac[3], peer_mac[4], peer_mac[5]);
@@ -1104,7 +1108,7 @@ int link_connect(int as_host)
   if (gamepak_filename[0] == 0)
   {
     link_show_message("Link", "Load a game first", "");
-    snprintf(status_line1, sizeof(status_line1), "Not connected");
+    snprintf(status_line1, sizeof(status_line1), "Not connected [%s]", LINK_BUILD_ID);
     return 0;
   }
 
