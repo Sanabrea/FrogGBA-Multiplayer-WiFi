@@ -233,11 +233,13 @@ static void log_summary(void)
            link_ctr.poke_drops, link_ctr.poke_slave_irq);
 
   if (serial_mode == SERIAL_MODE_SERIAL_MSIO)
-    link_log("S msio me=%u peer=%u q=%u seq=%u/%u | tx=%u bad=%u rx=%u bad=%u fed=%u merge=%u skip=%u rep=%u drop=%u qmax=%u sxfer=%u | wait=%u (%ums)",
+    link_log("S msio me=%u peer=%u q=%u seq=%u/%u | tx=%u bad=%u rx=%u bad=%u fed=%u merge=%u skip=%u rep=%u drop=%u qmax=%u sxfer=%u | raw tx/rx=%u/%u relayed=%u | wait=%u (%ums)",
              ms_local, ms_peer, ms_q, ms_txseq, ms_peerseq,
              link_ctr.msio_tx, link_ctr.msio_tx_bad, link_ctr.msio_rx, link_ctr.msio_rx_bad,
              link_ctr.msio_fed, link_ctr.msio_merged, link_ctr.msio_skipped, link_ctr.msio_repeated, link_ctr.msio_drops,
-             link_ctr.msio_q_max, link_ctr.msio_slave_xfers, link_ctr.msio_waits, link_ctr.msio_wait_ms);
+             link_ctr.msio_q_max, link_ctr.msio_slave_xfers,
+             link_ctr.msio_raw_tx, link_ctr.msio_raw_rx, link_ctr.msio_relayed,
+             link_ctr.msio_waits, link_ctr.msio_wait_ms);
 
   link_log("S net st=%u msg tx=%u rx=%u | dgram tx=%u rx=%u err=%u | retx=%u unacked=%u full=%u | rtt=%ums rto=%ums | last_rx=%ums ago | dropped_log_lines=%u",
            ln_state, link_ctr.net_msg_tx, link_ctr.net_msg_rx, ln_tx, ln_rx, ln_err,

@@ -223,6 +223,16 @@ Same idea as the Pokémon mode: each PSP plays the other GBA.
 - **Faster transfers.** On a cable a packet reaches the other GBA while it is being sent. Here it must be sent completely, cross the WiFi and be played back, so the transfers run **3 times faster** than on hardware: on the host, Timer 3 ticks are shortened while it paces MultiSio (`main.c`); on the guest, the fake master is faster. A packet leaves and is played back in about 1/3 of a frame. (A tick must stay longer than one emulated 2-player transfer, 5242 cycles, so 3x is the limit.)
 - **Catching up.** When packets pile up after a WiFi hiccup, consecutive packets with the same game data are merged, and Kirby's lockstep packets jump to the newest one (up to 6 skipped: each one repeats the previous 8 frames of keys). With no new packet for two frames, the last one is played again, which is what the game sees anyway when the other GBA has a lag frame.
 
+### Player detection (before MultiSio)
+
+Kirby's multiplayer screen doesn't start with MultiSio. It first finds the other GBAs **word by word**, one transfer per frame (`multi_boot_util.c` in the decompilation):
+
+1. The master probes with Nintendo's MultiBoot protocol (`0x62xx`, looking for GBAs without a cartridge). A GBA with the cartridge answers `0x8F51`. The master needs the same answer in 30 transfers in a row.
+2. The master then sends a counter, once per frame. Each slave checks that it goes up by exactly one per transfer, 31 times in a row, and then answers "ready" (`0x70AE`).
+3. When the host's player starts, the master sends `0xE4E4` and both games reset MultiSio and continue with it.
+
+The MultiSio emulation alone doesn't carry this, so the first test on real PSPs stopped here: the host kept probing (`send=6200`) and saw nobody (`0xFFFF`). Now, while the host's game makes 1 to 4 transfers per frame and no MultiSio packet, every word it sends is relayed (`MSR1` messages, once per frame). The guest's fake master replays them **in order**, one per frame (two when behind), so the counter check passes. The guest reports the word its game answers, and the host's game reads it from player 2's slot.
+
 ### Start-up
 
 Ten frames after starting the lockstep (`sub_08030D4C`), each game must already hold the other player's keys for its own frame − 5, or the link fails. On a cable both start within a frame of each other. Over WiFi the master learns about the slave's last handshake step one trip later, so it starts later, and the slave would check too early. Measured in the simulator with about 30 ms per direction, that failed almost every time. Two things fix it, only during the first 12 frames of a lockstep (detected from the frame numbers in the packets):
@@ -236,7 +246,7 @@ If nothing arrives from the other PSP for 6 frames while both games are linked, 
 
 ### Results in the simulator
 
-`tests/link/sim/kirby_sim.c` runs the MultiSio library and Kirby's link code ported from the decompilation (connection, world data transfer, handshake, lockstep start and 15 to 30 s of play), on top of the real link sources, and checks every key consumed and the game state on both sides:
+`tests/link/sim/kirby_sim.c` runs the MultiSio library and Kirby's link code ported from the decompilation (player detection, connection, world data transfer, handshake, lockstep start and 15 to 30 s of play), on top of the real link sources, and checks every key consumed and the game state on both sides:
 
 | Simulated WiFi | Result | Game stalls |
 |---|---|---|

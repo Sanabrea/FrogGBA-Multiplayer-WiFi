@@ -151,7 +151,7 @@ Status: **beta**. It has been tested in a PC simulator that runs the game's real
 
 1. Load the game on both PSPs.
 2. Connect them as in [section 4](#4-connecting-the-two-psps), with **Mode: Auto** (it picks *Cable (Kirby)*) or *Cable (Kirby)* on both.
-3. In both games, go to the multiplayer screen as you would with a real cable. The game finds the other player by itself.
+3. On **both** PSPs, choose the multiplayer option in the game, as you would with a real cable: each player has to enter it on their own console. The game then finds the other player by itself, and the host's player starts.
 4. Before the adventure starts, the host's game sends its world data to the guest. With WiFi this takes a few seconds longer than with a cable.
 5. Play. The sub-games (Speed Eaters, Crackity Hack, Kirby Wave Ride) work the same way, as long as both PSPs have the game.
 

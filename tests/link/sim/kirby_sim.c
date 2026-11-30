@@ -7,6 +7,10 @@
  * serial_msio.c, ...). Two processes = two PSPs, through psp_mock.c.
  *
  * What the "game" does, like Kirby when two players start a game:
+ *   0. DETECT   : the multiplayer screen finds the other GBA word by word,
+ *                 one transfer per frame (multi_boot_util.c: MultiBoot
+ *                 probe 0x62xx, cartridge answer 0x8F51, counter checked 31
+ *                 times, "ready" 0x70AE, start 0xE4E4), then ResetMultiSio.
  *   1. CONNECT  : MultiSio on, wait until the other GBA is heard.
  *   2. WORLD    : the master sends 16-byte chunks of its world data with a
  *                 stop-and-wait counter (sub_080324BC / sub_080326C0), with
@@ -45,7 +49,7 @@ extern unsigned long mock_sent, mock_dropped, mock_recv;
 
 static const char *role = "?";
 static u32 frame;
-enum { PH_BOOT, PH_CONNECT, PH_WORLD, PH_WAIT, PH_HS, PH_SYNC, PH_GAME, PH_DONE };
+enum { PH_BOOT, PH_DETECT, PH_RESET, PH_CONNECT, PH_WORLD, PH_WAIT, PH_HS, PH_SYNC, PH_GAME, PH_DONE };
 static int phase = PH_BOOT;
 
 static void sim_fail_info(void);
@@ -584,12 +588,199 @@ static void world_slave(void) {          // sub_080326C0
   }
 }
 
+
+// ------------------------------------------- player detection (katam port)
+// multi_boot_util.c: sub_0803024C, sub_080302EC, sub_0803040C, sub_08030898,
+// sub_08030B38, sub_08030C40, sub_08030C1C, and the menu task sub_08031DF0.
+static struct {
+  u8 unk00, unk01, unk02, unk03;
+  u16 unk06, unk08, unk0A, unk0C, unk0E;
+  u16 unk1E[3];
+  u8 unk24, unk25;
+  u16 unk28;
+  u8 unk2A, unk2B;
+  u16 data[4];                           // gMultiBootDataRecv
+} mbs;
+static int det_state = -1;               // gUnk_0300050C
+static struct { u16 unk54, unk56; u32 unk58, unk20; int restarts; } menu;
+static u32 det_reset_wait;
+static u32 t_detect;
+
+static void det_start(void) {            // sub_08031D24 + sub_0803024C
+  memset(&mbs, 0, sizeof(mbs));
+  w_rcnt(0);
+  mbs.unk08 = 0x100; mbs.unk06 = mbs.unk08;
+  det_state = 0;
+  w_siocnt(0x2000);
+  w_siocnt(R_SIOCNT | 0x4000 | 3);
+  io_registers[REG_SIOMLT_SEND] = 0;
+  ie_serial = 1;
+  menu.unk54 = mbs.unk06; menu.unk56 = mbs.unk08; menu.unk58 = 0; menu.unk20 = 0;
+}
+
+static void det_stop(void) {             // sub_08030B38
+  det_state = -1;
+  w_siocnt(R_SIOCNT & 0xBFFF);
+  io_registers[REG_SIOMLT_SEND] = 0x8F52;
+  mbs.unk02 = 0; mbs.unk01 = 0;
+  ie_timer3 = 0;
+}
+
+static void det_irq(void) {              // sub_08030898
+  int i; s32 r8; u8 r5;
+  u16 cnt = R_SIOCNT;
+  mbs.unk28 = cnt;
+  for (i = 0; i < 4; i++) mbs.data[i] = io_registers[REG_SIOMULTI0 + i];
+  mbs.unk00 = (cnt & 0x30) >> 4;
+  mbs.unk03 = (mbs.unk03 & 0xBF) | (cnt & 0x40);
+  if (det_state == 2 || det_state == 0) {
+    if (R_SIOCNT & 4) io_registers[REG_SIOMLT_SEND] = 0x8F51;
+    if (mbs.data[1] == 0xFFFF) mbs.unk24 = 0;
+    for (i = 0; i < 3; i++) {
+      if (mbs.data[1 + i] != mbs.unk1E[i]) mbs.unk24 = 0;
+      mbs.unk1E[i] = mbs.data[1 + i];
+    }
+    if (++mbs.unk24 < 0x1E) return;
+    mbs.unk24 = 0x1E;
+  } else {
+    if (mbs.data[0] == 0xE4E4) { io_registers[REG_SIOMLT_SEND] = 0xE4E4; mbs.unk02 = 3; return; }
+    if (!(cnt & 4)) {
+      if (mbs.unk0A > 0x13) mbs.unk02 = 2;
+    } else {
+      mbs.unk08 = (mbs.unk08 + 1) & 0x1FFF;
+      if (mbs.unk08 < 0x100) mbs.unk08 = 0x100;
+      if (mbs.unk08 == (mbs.data[0] & 0x1FFF)) {
+        if (mbs.unk0A > 3) {
+          if (mbs.unk0C != (mbs.data[0] & 0xE000)) {
+            if (mbs.data[0] & 0xE000) { mbs.unk03 |= 1; mbs.unk0A = 0; }
+          } else { mbs.unk03 &= 0xFE; ++mbs.unk0A; }
+        } else ++mbs.unk0A;
+      } else mbs.unk0A = 0;
+      mbs.unk08 = mbs.data[0];
+      if (mbs.unk0A > 0x1E) { mbs.unk02 = 2; io_registers[REG_SIOMLT_SEND] = 0x70AE; }
+      else { mbs.unk02 = 0; io_registers[REG_SIOMLT_SEND] = 0x8F51; }
+    }
+    mbs.unk01 = 1;
+    r5 = 1;
+    r8 = mbs.unk0E;
+    mbs.unk0E = 0;
+    for (i = 1; i < 4; ++i) {
+      if (mbs.data[i] == 0xFFFF) mbs.unk0E |= 1 << i;
+      if (!((r8 >> i) & 1)) {
+        if (mbs.data[i] == 0x70AE) {
+          if (mbs.data[i - 1] == 0xFFFF) { r5 = 0; mbs.unk02 = 1; }
+          if (r5) ++mbs.unk01; else mbs.unk01 = 1;
+        } else if (mbs.data[i] == 0x8F51) {
+          mbs.unk02 = 1;
+          if (mbs.data[i - 1] == 0xFFFF) { r5 = 0; mbs.unk0A = 0; }
+        } else r5 = 0;
+      } else r5 = 0;
+    }
+  }
+}
+
+static void det_state0(void) {           // sub_080302EC
+  u16 bkp = R_SIOCNT; int i; u32 r3;
+  if (!(R_SIOCNT & 4)) {                 // master: MultiBootMain probing, no client
+    if (!(R_SIOCNT & 0x80)) { io_registers[REG_SIOMLT_SEND] = 0x6200; w_siocnt(R_SIOCNT | 0x80); }
+  }
+  mbs.unk25 = 0;
+  if (!(bkp & 8)) {
+    if (bkp & 0x80) return;
+    mbs.unk03 = 0; mbs.unk25 = 0; mbs.unk24 = 0;
+  } else {
+    if (mbs.unk24 < 0x1E) return;
+    r3 = 0;
+    for (i = 0; i < 3; ++i) {
+      u16 r0 = mbs.unk1E[i] & 0xFFF0;
+      if (r0 == 0x7200) r3 |= 1;
+      if (r0 == 0x8F50) r3 |= 2;
+    }
+    mbs.unk25 = r3;
+    if ((r3 & 1) && (r3 & 2)) mbs.unk03 |= 2;
+    else {
+      mbs.unk2A = 0; mbs.unk02 = 0; mbs.unk0A = 0;
+      if (mbs.unk25 == 1) det_state = 2;
+      else if (mbs.unk25 == 2) { det_state = 1; DBG("detect: other GBA found, multi-cartridge mode"); }
+    }
+  }
+}
+
+static void det_reset_vars(void) {
+  mbs.unk01 = 0; mbs.unk25 = 0; mbs.unk24 = 0; mbs.unk02 = 0; mbs.unk2A = 0; det_state = 0;
+}
+
+static void det_state1(void) {           // sub_0803040C
+  u16 bkp = R_SIOCNT;
+  if ((mbs.unk28 & 0x40) || !(mbs.unk28 & 8)) { det_reset_vars(); return; }
+  if (!(mbs.unk28 & 4) && (bkp & 0xFC) != 0x08) { det_reset_vars(); return; }
+  if (mbs.data[0] == 0xE4E4 && (mbs.unk28 & 4)) return;
+  if (mbs.unk2B) { io_registers[REG_SIOMLT_SEND] = 0xE4E4; w_siocnt(R_SIOCNT | 0x80); return; }
+  if (mbs.unk2A) {
+    if (mbs.unk02 != 2 || mbs.unk01 == 1) { det_reset_vars(); return; }
+  } else if (mbs.unk02 == 2) mbs.unk2A = 1;
+  if (mbs.data[0] == 0xE4E4) return;
+  if (!(mbs.unk28 & 4)) {
+    if ((bkp & 0xFC) != 0x08) mbs.unk02 = 0;
+    mbs.unk06 = (mbs.unk06 + 1) & 0x1FFF;
+    if (mbs.unk06 <= 0xFF) mbs.unk06 = 0x100;
+    io_registers[REG_SIOMLT_SEND] = mbs.unk06 | mbs.unk0C;
+    if (!(mbs.unk28 & 0x4000)) mbs.unk02 = 0;
+    else { ++mbs.unk0A; w_siocnt(R_SIOCNT | 0x80); }
+  } else {
+    if (mbs.unk06 == mbs.unk08) { mbs.unk02 = 0; mbs.unk03 &= 0xFE; }
+    mbs.unk06 = mbs.unk08;
+  }
+}
+
+static void det_frame(void) {            // sub_08030C40(1) + sub_08031DF0
+  if (det_state != -1 && mbs.unk02 != 3) {
+    mbs.unk0C = 1 << 13;
+    if (det_state == 0) det_state0();
+    else if (det_state == 1) det_state1();
+    else FAIL("detect: single-cartridge (download) mode chosen");
+  }
+  if (mbs.unk01 > 1 && mbs.unk02 == 3 && det_state == 1) {
+    DBG("detect: start (players %u, id %u)", mbs.unk01, mbs.unk00);
+    det_stop();
+    MultiSioInit(0);                     // sub_08032BEC: ResetMultiSio
+    det_reset_wait = 0;
+    set_phase(PH_RESET);
+    return;
+  }
+  if (menu.unk54 != mbs.unk06 || menu.unk56 != mbs.unk08) {
+    menu.unk54 = mbs.unk06; menu.unk56 = mbs.unk08; menu.unk58 = 0;
+  } else {
+    if (menu.unk58 > 180) { det_stop(); menu.restarts++; DBG("detect: restart"); det_start(); return; }
+    ++menu.unk58;
+  }
+  if (mbs.unk03 & 1) FAIL("detect: error flag (the other GBA is in another mode)");
+  else if (!mbs.unk03) {
+    if (!mbs.unk00 && det_state == 1) {
+      if (mbs.unk02 == 2) {
+        if (menu.unk20 > 90) {           // "press START": the host's player starts
+          if (mbs.unk2B == 0 && mbs.unk02 == 2) { mbs.unk2B = 1; DBG("detect: host presses start"); }
+        } else ++menu.unk20;
+      } else menu.unk20 = 0;
+    } else if (det_state == 2) FAIL("detect: single-cartridge mode");
+  } else { det_stop(); menu.restarts++; det_start(); }
+}
+
 static void game_frame(void) {
   frame++; phase_frame++;
 
   if (phase == PH_BOOT) {
     if (frame == 1) MultiSioInit(0);
-    if (frame >= enable_at) { MultiSioInit(0); set_phase(PH_CONNECT); memset(&gSend, 0, sizeof(gSend)); P_U8(&gSend, 0) = 1; }
+    if (frame >= enable_at) { t_detect = frame; det_start(); set_phase(PH_DETECT); }
+    return;
+  }
+  if (phase == PH_DETECT) {
+    det_frame();
+    if (phase_frame > 60 * 30) FAIL("detect: never found the other GBA (state %d, unk02=%u, unk01=%u)", det_state, mbs.unk02, mbs.unk01);
+    return;
+  }
+  if (phase == PH_RESET) {               // sub_08032D3C: 9 frames, then EnableMultiSio
+    if (++det_reset_wait > 8) { MultiSioInit(0); set_phase(PH_CONNECT); memset(&gSend, 0, sizeof(gSend)); P_U8(&gSend, 0) = 1; }
     return;
   }
 
@@ -663,7 +854,9 @@ static void run_cycles(s32 n) {
     if (se < (u32)step) step = se ? (s32)se : 1;
     if (tm3_on && tm3_count < step) step = tm3_count > 0 ? tm3_count : 1;
     cpu_ticks += step; n -= step;
-    if (serial_mode != SERIAL_MODE_DISABLED && update_serial(step) && ie_serial) MultiSioIntr();
+    if (serial_mode != SERIAL_MODE_DISABLED && update_serial(step) && ie_serial) {
+      if (det_state != -1) det_irq(); else MultiSioIntr();
+    }
     if (tm3_on) {
       tm3_count -= step;
       if (tm3_count <= 0) { tm3_count += 0x10000 - tm3_reload; if (tm3_irq && ie_timer3) MultiSioIntr(); }
@@ -728,8 +921,8 @@ int main(int argc, char **argv) {
   }
 
   (void)waits_before;
-  printf("[%s] timeline: world@%u hs@%u hs_done@%u sync@%u (frames), handshake restarts %d\n",
-         role, t_world, t_hs, t_hs_done, t_sync, hs.restarts);
+  printf("[%s] timeline: detect@%u world@%u hs@%u hs_done@%u sync@%u (frames), detect restarts %d, handshake restarts %d\n",
+         role, t_detect, t_world, t_hs, t_hs_done, t_sync, menu.restarts, hs.restarts);
   printf("[%s] gameplay %u frames, stalled %u (longest run %u), keys verified up to frame %u\n",
          role, game_frames, stall_frames, stall_max_run, consumed_next);
   printf("[%s] mock: sent=%lu dropped=%lu recv=%lu\n", role, mock_sent, mock_dropped, mock_recv);

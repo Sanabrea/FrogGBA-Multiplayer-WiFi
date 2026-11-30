@@ -122,7 +122,7 @@ S ctr nrm=0 mul=540 irq=540 clk=0 | rfu cs=0 st=0 cl=0 bc=0 cmd=0 err=0 wait=0 e
 ### `S msio` (Kirby mode only)
 
 ```
-S msio me=3 peer=1 q=0 seq=389/343 | tx=60 bad=0 rx=60 bad=0 fed=48 merge=9 skip=3 rep=2 drop=0 qmax=6 sxfer=0 | wait=1 (42ms)
+S msio me=3 peer=1 q=0 seq=389/343 | tx=60 bad=0 rx=60 bad=0 fed=48 merge=9 skip=3 rep=2 drop=0 qmax=6 sxfer=0 | raw tx/rx=0/0 relayed=0 | wait=1 (42ms)
 ```
 
 | Field | Meaning |
@@ -138,9 +138,10 @@ S msio me=3 peer=1 q=0 seq=389/343 | tx=60 bad=0 rx=60 bad=0 fed=48 merge=9 skip
 | `rep` | Last packet played again (nothing new for two frames) |
 | `drop`, `qmax` | Packets dropped (queue full) / deepest queue seen |
 | `sxfer` | GUEST: fake master transfers |
+| `raw tx/rx`, `relayed` | Player detection: word relay messages sent / received, and (GUEST) host words replayed to the game. About 60 per second while the multiplayer screen is looking for players |
 | `wait=N (T ms)` | Times the emulator waited at the end of a frame for the other PSP, and for how long in total |
 
-Events: `MSIO lockstep started`, `MSIO waited N ms for the other PSP` (only waits of 100 ms or more), `MSIO start-up: ... giving up`, `MSIO other game started/stopped sending packets`.
+Events: `MSIO host is in word-by-word mode (player detection)`, `MSIO lockstep started`, `MSIO waited N ms for the other PSP` (only waits of 100 ms or more), `MSIO start-up: ... giving up`, `MSIO other game started/stopped sending packets`.
 
 ### `S net`
 

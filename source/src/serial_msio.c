@@ -79,6 +79,16 @@
 //   So during the start-up the other player's packets are played back just
 //   in time (the one with the frame needed next), not the newest: the game
 //   then only stalls when a frame it needs is really missing.
+// - Player detection (before MultiSio): Kirby's multiplayer screen first
+//   finds the other GBAs word by word, one transfer per frame
+//   (multi_boot_util.c in the decompilation): the master probes with the
+//   MultiBoot protocol (0x62xx) and a GBA with the cartridge answers 0x8F51;
+//   then the master sends a counter and each slave checks that it goes up by
+//   exactly one per transfer, 31 times, before answering "ready" (0x70AE);
+//   0xE4E4 starts the game. While our game is doing this (a few transfers per
+//   frame and no MultiSio packet), every word the HOST's game sends is relayed
+//   and the GUEST's fake master replays them in order, one per frame, and the
+//   guest reports the word its game answers, which the host's game reads.
 // - Long WiFi stalls: Kirby gives up after about 16 frames without progress
 //   from the other player. If nothing arrives from the other PSP for
 //   FREEZE_FRAMES frames while both games are linked, the emulator waits at
@@ -89,6 +99,7 @@
 #include "common.h"
 
 #define NET_MSIO_HEADER        0x4D534931   // MSI1 (MultiSio)
+#define NET_MSIO_RAW_HEADER    0x4D535231   // MSR1 (word relay, player detection)
 
 #define MSIO_MAX_WORDS         16           // Packet words handled (max block size 24 bytes)
 #define MSIO_RXQ_SIZE          64           // Queued packets from the peer (~1 s)
@@ -102,6 +113,12 @@
 #define MSIO_FREEZE_FRAMES     6            // Wait for the peer after 6 silent frames
 #define MSIO_FREEZE_TIMEOUT_US 4000000      // ...but for 4 s at most
 #define MSIO_GONE_FRAMES       240          // Forget the peer after 4 s without messages
+#define MSIO_RAW_MAX_WORDS     4            // Host transfers per frame still relayed one by one
+#define MSIO_RELAY_Q           128          // Guest: host words waiting to be replayed
+#define MSIO_SLOW_FRAMES       8            // Guest: relay mode while host words came recently
+#define MSIO_RAW_REPORT_FRAMES 10           // Guest: report our word at least this often
+#define MSIO_RAW_STALE_FRAMES  60           // Host: forget the guest's word after 1 s
+#define MSIO_RELAY_GAP_CYCLES  35000        // Guest: min cycles between replayed words
 #define MSIO_STARTUP_FRAMES    12           // Kirby: lockstep frames up to its sync check (frame 10)
 #define MSIO_STARTUP_LEAD      2            // ...max frames ahead of the other player
 #define MSIO_STARTUP_TIMEOUT_US 1500000     // ...and how long it may wait in total
@@ -112,7 +129,7 @@
 // Message flags
 #define MSIO_F_SEQ_MASK        0x0000FFFF
 #define MSIO_F_ACTIVE          0x00010000   // Our game is running MultiSio (making packets)
-#define MSIO_F_MASTER          0x00020000   // Our game is the master and transfers are running
+#define MSIO_F_MASTER          0x00020000   // Our game is the MultiSio master (many transfers per frame)
 #define MSIO_F_PACKET          0x80000000   // A packet follows
 
 // Per game library settings
@@ -187,6 +204,21 @@ static struct
   s32 peer_frame;       // In the newest packet received from the peer
   u32 startup_waited_us;
   u8 startup_off;       // Start-up wait gave up for this lockstep
+
+  // Word relay (player detection)
+  u16 raw_words[MSIO_RAW_MAX_WORDS];  // Host: words our game sent this frame
+  u32 raw_count;
+  u16 relay_q[MSIO_RELAY_Q];          // Guest: host words to replay, in order
+  u32 relay_head;
+  u32 relay_count;
+  u32 relay_budget;     // Guest: words that may still be replayed this frame
+  u32 relay_cycles;
+  u32 peer_slow_frames; // Guest: frames since host words last arrived
+  u16 peer_raw;         // Host: last word reported by the guest
+  u8 peer_raw_valid;
+  u32 peer_raw_age;
+  u16 raw_sent;         // Guest: last word reported
+  u32 raw_timer;
 
   u32 status_timer;
   u32 last_flags_sent;
@@ -272,6 +304,74 @@ static void msio_send(const u16 *packet)
   msio.last_flags_sent = flags & ~(MSIO_F_SEQ_MASK | MSIO_F_PACKET);
   msio.sent_this_frame = 1;
   msio.status_timer = 0;
+}
+
+// Word relay message: header, flags (bit 0: raw word present), our current
+// word, number of words that follow (host: what its game sent this frame).
+static void msio_send_raw(u16 raw, const u16 *words, u32 n)
+{
+  u8 buf[12 + MSIO_RAW_MAX_WORDS * 2];
+  u32 len = 12;
+  u32 i;
+
+  put_u32le(buf, NET_MSIO_RAW_HEADER);
+  put_u32le(buf + 4, 1);
+  buf[8] = raw & 0xFF;
+  buf[9] = raw >> 8;
+  buf[10] = n;
+  buf[11] = 0;
+  for (i = 0; i < n; i++)
+  {
+    buf[len++] = words[i] & 0xFF;
+    buf[len++] = words[i] >> 8;
+  }
+
+  netpacket_send(LINK_BROADCAST_ID, buf, len);
+  link_ctr.msio_raw_tx++;
+}
+
+static void msio_raw_receive(const u8 *p, size_t len)
+{
+  u32 n, i;
+
+  if (len < 12)
+    return;
+  n = p[10];
+  if ((n > MSIO_RAW_MAX_WORDS) || (len < 12 + n * 2))
+    return;
+
+  link_ctr.msio_raw_rx++;
+
+  if (netplay_client_id == 0)
+  {
+    // The guest's answer: what the host's game reads from player 2.
+    if (get_u32le(p + 4) & 1)
+    {
+      msio.peer_raw = p[8] | (p[9] << 8);
+      msio.peer_raw_valid = 1;
+      msio.peer_raw_age = 0;
+    }
+    return;
+  }
+
+  // Guest: words the host's game sent, to be replayed in order.
+  if (n)
+  {
+    if (msio.peer_slow_frames >= MSIO_SLOW_FRAMES)
+      LLOG("MSIO host is in word-by-word mode (player detection)");
+    msio.peer_slow_frames = 0;
+  }
+  for (i = 0; i < n; i++)
+  {
+    if (msio.relay_count >= MSIO_RELAY_Q)
+    {
+      msio.relay_head = (msio.relay_head + 1) % MSIO_RELAY_Q;
+      msio.relay_count--;
+      link_ctr.msio_drops++;
+    }
+    msio.relay_q[(msio.relay_head + msio.relay_count) % MSIO_RELAY_Q] = p[12 + i * 2] | (p[13 + i * 2] << 8);
+    msio.relay_count++;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -496,19 +596,32 @@ void serialmsio_reset(void)
   msio.status_timer = MSIO_STATUS_FRAMES;   // Report our state right away
   msio.own_frame = -1;
   msio.peer_frame = -1;
+  msio.peer_slow_frames = MSIO_SLOW_FRAMES;
 }
 
 // Host: our game started a multiplayer transfer as the master.
 void serialmsio_master_send(void)
 {
   u16 mvalue = read_ioreg(REG_SIOMLT_SEND);
+  u16 guest;
+
+  // The guest: its MultiSio packets when its game makes them, otherwise
+  // the last word its game answered (player detection), or nobody.
+  if (msio.peer_active || (msio.feed_pos >= 0))
+    guest = msio_peer_word();
+  else if (msio.peer_raw_valid)
+    guest = msio.peer_raw;
+  else
+    guest = 0xFFFF;
 
   write_ioreg(REG_SIOMULTI0, mvalue);            // Our own word
-  write_ioreg(REG_SIOMULTI1, msio_peer_word());  // The guest
+  write_ioreg(REG_SIOMULTI1, guest);
   write_ioreg(REG_SIOMULTI2, 0xFFFF);            // Nobody there
   write_ioreg(REG_SIOMULTI3, 0xFFFF);
 
   msio_tx_word(mvalue);
+  if (msio.master_xfers < MSIO_RAW_MAX_WORDS)
+    msio.raw_words[msio.master_xfers] = mvalue;
   msio.master_xfers++;
 }
 
@@ -520,6 +633,36 @@ bool serialmsio_update(unsigned cycles)
 
   if (!netplay_client_id)
     return false;
+
+  // Player detection: replay the host's words in order, one per frame
+  // (two when behind), like the real master sends them.
+  if ((msio.peer_slow_frames < MSIO_SLOW_FRAMES) || msio.relay_count)
+  {
+    u16 w;
+
+    msio.slave_cycles = 0;
+    msio.relay_cycles += cycles;
+    if (!msio.relay_count || !msio.relay_budget || (msio.relay_cycles < MSIO_RELAY_GAP_CYCLES))
+      return false;
+
+    siocnt = read_ioreg(REG_SIOCNT);
+    if ((read_ioreg(REG_RCNT) & 0x8000) || ((siocnt & 0x3000) != 0x2000))
+      return false;
+
+    msio.relay_cycles = 0;
+    msio.relay_budget--;
+    w = msio.relay_q[msio.relay_head];
+    msio.relay_head = (msio.relay_head + 1) % MSIO_RELAY_Q;
+    msio.relay_count--;
+
+    mvalue = read_ioreg(REG_SIOMLT_SEND);
+    write_ioreg(REG_SIOMULTI0, w);
+    for (i = 1; i <= 3; i++)
+      write_ioreg(REG_SIOMULTI0 + i, (i == netplay_client_id) ? mvalue : 0xFFFF);
+    link_ctr.msio_relayed++;
+
+    return (siocnt & 0x4000) != 0;
+  }
 
   // Only while the host's game is running its master transfers.
   if (!msio.peer_master || msio.peer_gone)
@@ -565,10 +708,35 @@ void serialmsio_frame_update(void)
   if (msio.tx_idle_frames < 0xFFFF)
     msio.tx_idle_frames++;
 
-  if (msio.master_xfers)
-    msio.master_idle_frames = 0;
+  if (msio.master_xfers > MSIO_RAW_MAX_WORDS)
+    msio.master_idle_frames = 0;   // MultiSio: many transfers per frame
   else if (msio.master_idle_frames < 0xFFFF)
     msio.master_idle_frames++;
+
+  if (netplay_client_id == 0)
+  {
+    // Host: relay the words of a slow (word by word) exchange.
+    if (msio.master_xfers && (msio.master_xfers <= MSIO_RAW_MAX_WORDS) && !msio_local_active())
+      msio_send_raw(read_ioreg(REG_SIOMLT_SEND), msio.raw_words, msio.master_xfers);
+    if (msio.peer_raw_valid && (++msio.peer_raw_age > MSIO_RAW_STALE_FRAMES))
+      msio.peer_raw_valid = 0;
+  }
+  else
+  {
+    // Guest: report the word our game answers while the host is in that mode.
+    u16 w = read_ioreg(REG_SIOMLT_SEND);
+
+    if (msio.peer_slow_frames < 0xFFFF)
+      msio.peer_slow_frames++;
+    msio.relay_budget = (msio.relay_count > 3) ? 2 : 1;
+    if ((msio.peer_slow_frames < MSIO_SLOW_FRAMES) &&
+        ((w != msio.raw_sent) || (++msio.raw_timer >= MSIO_RAW_REPORT_FRAMES)))
+    {
+      msio_send_raw(w, NULL, 0);
+      msio.raw_sent = w;
+      msio.raw_timer = 0;
+    }
+  }
   msio.master_xfers = 0;
 
   if (was_active && !msio_local_active())
@@ -601,6 +769,14 @@ void serialmsio_net_receive(const void *buf, size_t len, uint16_t client_id)
   u32 i;
 
   (void)client_id;
+
+  if ((len >= 12) && (get_u32le(p) == NET_MSIO_RAW_HEADER))
+  {
+    msio.peer_seen = 1;
+    msio.peer_silent_frames = 0;
+    msio_raw_receive(p, len);
+    return;
+  }
 
   if ((len < 8) || (get_u32le(p) != NET_MSIO_HEADER))
     return;
