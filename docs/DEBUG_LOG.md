@@ -141,7 +141,9 @@ S msio me=3 peer=1 q=0 seq=389/343 | tx=60 bad=0 rx=60 bad=0 fed=48 merge=9 skip
 | `raw tx/rx`, `relayed` | Player detection: word relay messages sent / received, and (GUEST) host words replayed to the game. About 60 per second while the multiplayer screen is looking for players |
 | `wait=N (T ms)` | Times the emulator waited at the end of a frame for the other PSP, and for how long in total |
 
-Events: `MSIO host is in word-by-word mode (player detection)`, `MSIO lockstep started`, `MSIO waited N ms for the other PSP` (only waits of 100 ms or more), `MSIO start-up: ... giving up`, `MSIO other game started/stopped sending packets`.
+`MSIO trace` lines (written when a lockstep ends or a game stops sending in the middle of one) list the last 40 lockstep frames, oldest first, as `our_frame/played_frame/queue/events`: our lockstep frame (it repeats while our game stalls), the newest frame of the other player played back that frame (`-2`: nothing played, `-1`: not a lockstep packet), packets queued, and events (1 played, 2 last one replayed, 4 waited for the other PSP, 8 stale packets skipped, 10 merged, 20 not a lockstep packet).
+
+Events: `MSIO host is in word-by-word mode (player detection)`, `MSIO lockstep started`, `MSIO lockstep ended`, `MSIO waited N ms for the other PSP` (only waits of 100 ms or more), `MSIO start-up: ... giving up`, `MSIO other game started/stopped sending packets`.
 
 ### `S net`
 

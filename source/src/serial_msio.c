@@ -93,7 +93,9 @@
 //   from the other player. If nothing arrives from the other PSP for
 //   FREEZE_FRAMES frames while both games are linked, the emulator waits at
 //   the end of the frame (polling the network) until the other PSP is heard
-//   again, so the game itself never sees the stall. After FREEZE_TIMEOUT
+//   again, so the game itself never sees the stall. It only does so while
+//   our own game keeps sending packets: when both games pause at once (a
+//   save), both PSPs are silent and must not wait for each other. After FREEZE_TIMEOUT
 //   the other PSP is considered gone and the game is left to notice it.
 
 #include "common.h"
@@ -112,6 +114,8 @@
 #define MSIO_STATUS_FRAMES     15           // Status message period when idle
 #define MSIO_FREEZE_FRAMES     6            // Wait for the peer after 6 silent frames
 #define MSIO_FREEZE_TIMEOUT_US 4000000      // ...but for 4 s at most
+#define MSIO_TRACE_LEN         40           // Lockstep frames kept for the debug log
+#define MSIO_WAIT_OWN_RECENT   2            // ...and only if our game sent a packet this or last frame
 #define MSIO_GONE_FRAMES       240          // Forget the peer after 4 s without messages
 #define MSIO_RAW_MAX_WORDS     4            // Host transfers per frame still relayed one by one
 #define MSIO_RELAY_Q           128          // Guest: host words waiting to be replayed
@@ -220,6 +224,20 @@ static struct
   u16 raw_sent;         // Guest: last word reported
   u32 raw_timer;
 
+  // Debug trace of the last lockstep frames (dumped when it ends)
+  struct
+  {
+    s32 own;            // Our lockstep frame (repeats while our game stalls)
+    s32 fed;            // Newest frame of the other player played back (-1: none / other packet)
+    u8 q;               // Packets queued
+    u8 ev;              // 1 played, 2 replayed, 4 waited, 8 skipped, 0x10 merged, 0x20 not a lockstep packet
+  } trace[MSIO_TRACE_LEN];
+  u32 trace_pos;
+  u32 trace_count;
+  u8 trace_ev;
+  s32 trace_fed;
+  u8 trace_dumped;
+
   u32 status_timer;
   u32 last_flags_sent;
   u8 sent_this_frame;
@@ -229,6 +247,8 @@ static struct
 
 // ---------------------------------------------------------------------------
 // Helpers
+
+static void msio_trace_dump(const char *why);
 
 static void put_u32le(u8 *p, u32 v)
 {
@@ -406,7 +426,15 @@ static void msio_tx_packet_done(void)
       // A new lockstep has started (Kirby: its frame counter is reset).
       msio.startup_waited_us = 0;
       msio.startup_off = 0;
+      msio.trace_count = 0;
+      msio.trace_dumped = 0;
       LLOG("MSIO lockstep started (our frame %d)", (int)f);
+    }
+    if ((f < 0) && (msio.own_frame >= 0))
+    {
+      LLOG("MSIO lockstep ended (our frame %d, other player's frame %d)",
+           (int)msio.own_frame, (int)msio.peer_frame);
+      msio_trace_dump("lockstep ended");
     }
     msio.own_frame = f;
   }
@@ -486,6 +514,7 @@ static u32 msio_pick_packet(void)
     {
       msio_rxq_drop_head();
       link_ctr.msio_merged++;
+      msio.trace_ev |= 0x10;
     }
 
     if (msio_in_startup() && !msio.startup_off)
@@ -504,6 +533,7 @@ static u32 msio_pick_packet(void)
           break;
         msio_rxq_drop_head();
         link_ctr.msio_skipped++;
+        msio.trace_ev |= 8;
       }
 
       if (!msio.rxq_count)
@@ -522,10 +552,14 @@ static u32 msio_pick_packet(void)
       }
     }
 
+    if (skipped)
+      msio.trace_ev |= 8;
     memcpy(msio.cur, msio.rxq[msio.rxq_head], sizeof(msio.cur));
     msio_rxq_drop_head();
     msio.have_cur = 1;
     link_ctr.msio_fed++;
+    msio.trace_fed = msio_tagged_frame(msio.cur);
+    msio.trace_ev |= (msio.trace_fed < 0) ? 0x21 : 1;
     return 1;
   }
 
@@ -535,6 +569,7 @@ static u32 msio_pick_packet(void)
       (msio.empty_windows >= MSIO_REPEAT_WINDOWS))
   {
     link_ctr.msio_repeated++;
+    msio.trace_ev |= 2;
     return 1;
   }
 
@@ -695,10 +730,50 @@ bool serialmsio_update(unsigned cycles)
   return (siocnt & 0x4000) != 0;
 }
 
+static void msio_trace_dump(const char *why)
+{
+  char line[200];
+  u32 i, n, start;
+
+  if (!link_log_active || !msio.trace_count || msio.trace_dumped)
+    return;
+  msio.trace_dumped = 1;
+
+  n = msio.trace_count;
+  start = (msio.trace_pos + MSIO_TRACE_LEN - n) % MSIO_TRACE_LEN;
+  link_log("MSIO trace (%s), last %u frames, oldest first, our_frame/played_frame/queue/events:", why, n);
+  for (i = 0; i < n; i += 8)
+  {
+    u32 j, len = 0;
+    for (j = i; (j < n) && (j < i + 8); j++)
+    {
+      u32 k = (start + j) % MSIO_TRACE_LEN;
+      len += snprintf(line + len, sizeof(line) - len, " %d/%d/%u/%02X",
+                      (int)msio.trace[k].own, (int)msio.trace[k].fed,
+                      (unsigned)msio.trace[k].q, (unsigned)msio.trace[k].ev);
+    }
+    link_log("MSIO trace%s", line);
+  }
+}
+
 void serialmsio_frame_update(void)
 {
   u32 was_active = msio_local_active();
   u32 flags;
+
+  // Debug trace: one entry per frame while our game is in a lockstep.
+  if (msio.own_frame >= 0)
+  {
+    u32 k = msio.trace_pos;
+    msio.trace[k].own = msio.own_frame;
+    msio.trace[k].fed = (msio.trace_ev & 1) ? msio.trace_fed : -2;
+    msio.trace[k].q = (msio.rxq_count > 255) ? 255 : msio.rxq_count;
+    msio.trace[k].ev = msio.trace_ev;
+    msio.trace_pos = (msio.trace_pos + 1) % MSIO_TRACE_LEN;
+    if (msio.trace_count < MSIO_TRACE_LEN)
+      msio.trace_count++;
+  }
+  msio.trace_ev = 0;
 
   // Our game is not making packets: one packet of the peer per frame.
   if (!msio.sync_this_frame)
@@ -740,7 +815,11 @@ void serialmsio_frame_update(void)
   msio.master_xfers = 0;
 
   if (was_active && !msio_local_active())
+  {
     LLOG("MSIO our game stopped sending packets");
+    if (msio.own_frame >= 0)
+      msio_trace_dump("our game stopped in a lockstep");
+  }
 
   if (msio.peer_seen && (msio.peer_silent_frames++ >= MSIO_GONE_FRAMES))
   {
@@ -786,7 +865,11 @@ void serialmsio_net_receive(const void *buf, size_t len, uint16_t client_id)
   if (!msio.peer_seen)
     LLOG("MSIO other PSP heard (%s)", (flags & MSIO_F_ACTIVE) ? "linked" : "not linked yet");
   if (((flags & MSIO_F_ACTIVE) != 0) != (msio.peer_active != 0))
+  {
     LLOG("MSIO other game %s sending packets", (flags & MSIO_F_ACTIVE) ? "started" : "stopped");
+    if (!(flags & MSIO_F_ACTIVE) && (msio.own_frame >= 0))
+      msio_trace_dump("other game stopped in a lockstep");
+  }
   if (msio.peer_gone)
     LLOG("MSIO other PSP is back");
 
@@ -862,7 +945,11 @@ bool serialmsio_should_wait(void)
   if (!msio_local_active() || !msio.peer_seen || !msio.peer_active || msio.peer_gone)
     return false;
 
-  if (msio.peer_silent_frames >= MSIO_FREEZE_FRAMES)
+  // Only while our game is still sending packets every frame: when both
+  // games pause at the same time (e.g. both save), both PSPs go silent and
+  // neither may wait for the other, or they would block each other.
+  if ((msio.peer_silent_frames >= MSIO_FREEZE_FRAMES) &&
+      (msio.tx_idle_frames <= MSIO_WAIT_OWN_RECENT))
     msio.wait_reason = 1;
   else if (msio_startup_ahead())
     msio.wait_reason = 2;
@@ -889,6 +976,7 @@ void serialmsio_wait_done(u32 waited_us, bool timed_out)
 
   msio.last_wait_reason = 0;
   link_ctr.msio_waits++;
+  msio.trace_ev |= 4;
   link_ctr.msio_wait_ms += waited_us / 1000;
 
   if (reason == 2)

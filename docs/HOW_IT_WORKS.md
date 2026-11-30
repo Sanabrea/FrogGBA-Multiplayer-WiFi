@@ -242,7 +242,7 @@ Ten frames after starting the lockstep (`sub_08030D4C`), each game must already 
 
 ### Long WiFi stalls
 
-If nothing arrives from the other PSP for 6 frames while both games are linked, the emulator **waits at the end of the frame** (servicing the network) until the other PSP is heard again, for up to 4 s. The game doesn't run during the wait, so it never counts those frames as stalls. The other PSP, receiving nothing either, waits too; whichever stopped first gets the other's last messages and resumes, so they can't block each other. After 4 s the other PSP is considered gone and the game is left to notice it (communication error).
+If nothing arrives from the other PSP for 6 frames while both games are linked and our own game is still sending a packet every frame, the emulator **waits at the end of the frame** (servicing the network) until the other PSP is heard again, for up to 4 s. The game doesn't run during the wait, so it never counts those frames as stalls. The other PSP, receiving nothing either, waits too; whichever stopped first gets the other's last messages and resumes, so they can't block each other. After 4 s the other PSP is considered gone and the game is left to notice it (communication error). When both games pause at the same time (Kirby saves on both consoles at once), both PSPs go silent together; that's why a PSP whose own game stopped sending doesn't wait: otherwise both would wait for each other, which happened in the second test on real PSPs.
 
 ### Results in the simulator
 

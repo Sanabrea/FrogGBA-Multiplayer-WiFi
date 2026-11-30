@@ -555,6 +555,7 @@ static struct { int chunk, unk1E; } world;
 static u32 enable_at, game_seconds;
 static u32 sync_wait;
 static u32 done_at;
+static u32 pause_left, paused_once;   // both games pause together (a save)
 static u32 t_world, t_hs, t_hs_done, t_sync, t_game;
 
 static void set_phase(int p) { phase = p; phase_frame = 0; }
@@ -784,6 +785,10 @@ static void game_frame(void) {
     return;
   }
 
+  // Both games stop their main loop for a while at the same lockstep frame,
+  // like when they save: no MultiSioMain(), no packets.
+  if (pause_left) { pause_left--; if (!pause_left) DBG("pause over"); return; }
+
   // GameLoop(): sub_08030E44, MultiSioMain, sub_08030FE0, then the tasks.
   if (phase >= PH_SYNC) ls_build_send();
   gStatus = MultiSioMain(&gSend, gRecv);
@@ -835,6 +840,10 @@ static void game_frame(void) {
       break;
     case PH_GAME:
       if (done_at) break;                // keep playing so the other side can finish too
+      if (!paused_once && getenv("SIM_SAVE_PAUSE") && consumed_next >= 300) {
+        paused_once = 1; pause_left = (u32)atoi(getenv("SIM_SAVE_PAUSE"));
+        printf("[%s] both games pause for %u frames (save) at lockstep frame %u\n", role, pause_left, consumed_next);
+      }
       game_frames++;
       if (ls.unk4 & 4) { stall_frames++; if (++stall_run > stall_max_run) stall_max_run = stall_run; }
       else stall_run = 0;
