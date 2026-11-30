@@ -280,7 +280,7 @@ FrogGBA writes the game's save memory (SRAM/Flash/EEPROM) to the Memory Stick a 
 Since multiplayer v5, **while a link session is open**:
 
 1. The save memory (up to 128 KB) is copied to a snapshot buffer.
-2. A background thread writes the snapshot to the `.sav` file. The thread runs at priority 0x1F, just above the emulator, so the write isn't starved, and it holds a power lock while writing.
+2. A background thread writes the snapshot to the `.sav` file. The thread runs at priority 0x21, just below the emulator: it runs while the emulator yields (every frame during a session) or waits for the vblank. (It first ran just above the emulator, and the CPU part of each write could stop the game for a moment.) It holds a power lock while writing.
 3. The emulator keeps running. If another save arrives while a write is in progress, it is retried on the next frame, so the newest data is always written last.
 4. Any synchronous save path (exiting, suspending, loading another game) waits for the background write to finish first (up to 15 s).
 
@@ -288,7 +288,7 @@ Outside link sessions the original synchronous behavior is unchanged.
 
 ## 11. Diagnostics
 
-With *Debug log* on, `link_log.c` writes `link_log.txt`. It records connection steps, protocol events (handshakes, timeouts, queue overflows, Wireless Adapter commands), and every second a status block with CPU, link register, protocol and network counters (RTT, re-sends, unacknowledged messages, time since the last packet). Comparing both PSPs' logs side by side is the main debugging tool. It is buffered in RAM, written in large chunks and rate-limited, so it doesn't slow the game down. See [DEBUG_LOG.md](DEBUG_LOG.md).
+With *Debug log* on, `link_log.c` writes `link_log.txt` (on the PSP from a low priority thread, so a slow Memory Stick never stops the emulation). It records connection steps, protocol events (handshakes, timeouts, queue overflows, Wireless Adapter commands), and every second a status block with CPU, link register, protocol and network counters (RTT, re-sends, unacknowledged messages, time since the last packet). Comparing both PSPs' logs side by side is the main debugging tool. It is buffered in RAM, written in large chunks and rate-limited, so it doesn't slow the game down. See [DEBUG_LOG.md](DEBUG_LOG.md).
 
 ## 12. Known limitations
 

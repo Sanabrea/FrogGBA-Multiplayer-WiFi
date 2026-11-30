@@ -33,13 +33,82 @@ static u32 log_frame = 0;
 static u32 frame_start_ticks = 0;
 static u32 pc_samples[4];
 
+// On the PSP the file is written by a low priority thread: a Memory Stick
+// write usually takes a few ms, but now and then (a new cluster of the
+// file) it takes 100-300 ms, and done from the emulation thread it froze
+// this PSP while the other one had to wait for it.
+#ifdef _PSP_FW_VERSION
+#define LOG_ASYNC 1
+static char log_wbuf[LOG_BUF_SIZE];
+static volatile u32 log_wlen = 0;     // Bytes being written by the thread (0 = idle)
+static volatile u32 log_slow_ms = 0;  // Slowest write since the last report
+static SceUID log_thread = -1;
+static SceUID log_sema = -1;
+
+static int log_thread_func(SceSize args, void *argp)
+{
+  (void)args;
+  (void)argp;
+
+  while (sceKernelWaitSema(log_sema, 1, NULL) >= 0)
+  {
+    u32 t0 = sceKernelGetSystemTimeLow();
+    u32 ms;
+
+    if ((log_fd >= 0) && log_wlen)
+      sceIoWrite(log_fd, log_wbuf, log_wlen);
+
+    ms = (sceKernelGetSystemTimeLow() - t0) / 1000;
+    if (ms > log_slow_ms)
+      log_slow_ms = ms;
+
+    __asm__ __volatile__("" ::: "memory");
+    log_wlen = 0;
+  }
+
+  return 0;
+}
+
+static void log_async_init(void)
+{
+  if (log_thread >= 0)
+    return;
+
+  if (log_sema < 0)
+    log_sema = sceKernelCreateSema("Link log semaphore", 0, 0, 1, 0);
+  if (log_sema < 0)
+    return;
+
+  // Below the emulator (0x20): it runs while the emulator yields or waits
+  // for the vblank, and sleeps on the Memory Stick without blocking anyone.
+  log_thread = sceKernelCreateThread("Link log thread", log_thread_func, 0x30, 0x2000, 0, NULL);
+  if (log_thread >= 0)
+    sceKernelStartThread(log_thread, 0, 0);
+}
+
+// Waits for a background write (if any) to finish.
+static void log_async_wait(void)
+{
+  u32 waited_ms = 0;
+
+  while (log_wlen && (waited_ms < 3000))
+  {
+    sceKernelDelayThread(5 * 1000);
+    waited_ms += 5;
+  }
+}
+#endif
+
 static void log_append(const char *text, u32 len)
 {
   if (log_len + len > LOG_BUF_SIZE)
     link_log_flush();
 
-  if (len > LOG_BUF_SIZE)
-    len = LOG_BUF_SIZE;
+  if (log_len + len > LOG_BUF_SIZE)
+  {
+    dropped_this_sec++;   // The background write is still going: drop the line
+    return;
+  }
 
   memcpy(log_buf + log_len, text, len);
   log_len += len;
@@ -108,6 +177,21 @@ void link_log(const char *fmt, ...)
 
 void link_log_flush(void)
 {
+#ifdef LOG_ASYNC
+  if (log_thread >= 0)
+  {
+    // Busy: keep buffering, the next flush will take everything.
+    if (!log_len || log_wlen)
+      return;
+    memcpy(log_wbuf, log_buf, log_len);
+    __asm__ __volatile__("" ::: "memory");
+    log_wlen = log_len;
+    log_len = 0;
+    sceKernelSignalSema(log_sema, 1);
+    return;
+  }
+#endif
+
   if (log_fd >= 0 && log_len)
     sceIoWrite(log_fd, log_buf, log_len);
 
@@ -125,6 +209,10 @@ void link_log_start(const char *role, const char *mode_name,
 
   if (link_log_active)
     link_log_stop("restart");
+
+#ifdef LOG_ASYNC
+  log_async_init();
+#endif
 
   if (!option_link_log)
   {
@@ -184,6 +272,12 @@ void link_log_stop(const char *reason)
   emit_repeat();
   link_log("log closed: %s", reason);
   emit_repeat();
+
+#ifdef LOG_ASYNC
+  log_async_wait();
+  link_log_flush();
+  log_async_wait();
+#endif
   link_log_flush();
 
   sceIoClose(log_fd);
@@ -263,6 +357,13 @@ void link_log_frame(void)
 
   if ((log_frame % 60) == 0)
   {
+#ifdef LOG_ASYNC
+    if (log_slow_ms >= 30)
+    {
+      link_log("LOG a Memory Stick write took %u ms (in the background)", (unsigned)log_slow_ms);
+      log_slow_ms = 0;
+    }
+#endif
     log_summary();
     emit_repeat();
     link_log_flush();

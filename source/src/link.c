@@ -38,7 +38,7 @@
 
 #define LINK_MAGIC             0x46474C31   // "FGL1"
 // Shown in the menu and the debug log, to check which build each PSP runs.
-#define LINK_BUILD_ID          "MP-WiFi v7 test 6"
+#define LINK_BUILD_ID          "MP-WiFi v7 test 7"
 
 #define LINK_PROTO_VERSION     4            // 2: records, adaptive RTO; 3: RFU flow control; 4: MultiSio (Kirby)
 

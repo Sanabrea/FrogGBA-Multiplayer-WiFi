@@ -3304,6 +3304,7 @@ static u32 backup_io_size;
 static SceUID backup_io_thread = -1;
 static SceUID backup_io_sema = -1;
 static volatile u32 backup_io_busy = 0;
+static volatile u32 backup_io_last_ms = 0;   // Duration of the last write, for the link log
 
 static int backup_io_thread_func(SceSize args, void *argp)
 {
@@ -3314,6 +3315,8 @@ static int backup_io_thread_func(SceSize args, void *argp)
 
   while (sceKernelWaitSema(backup_io_sema, 1, NULL) >= 0)
   {
+    u32 t0 = sceKernelGetSystemTimeLow();
+
     scePowerLock(0);
 
     FILE_OPEN(backup_file, backup_io_path, WRITE);
@@ -3325,6 +3328,7 @@ static int backup_io_thread_func(SceSize args, void *argp)
     }
 
     scePowerUnlock(0);
+    backup_io_last_ms = (sceKernelGetSystemTimeLow() - t0) / 1000 + 1;
     __asm__ __volatile__("" ::: "memory");   // Snapshot fully used before
     backup_io_busy = 0;
   }
@@ -3345,11 +3349,13 @@ static s32 save_backup_async(char *name)
     if (backup_io_sema < 0)
       return 0;
 
-    // Above the emulator (0x20): it mostly sleeps waiting for the
-    // Memory Stick, and must not wait for the emulator to yield.
+    // Just below the emulator (0x20): it runs while the emulator yields
+    // (every frame during a link session) or waits for the vblank. Above
+    // it, the CPU part of each write froze the game for a moment, and the
+    // other PSP had to wait (Kirby saves often in the story mode).
     backup_io_thread = sceKernelCreateThread("Backup IO thread",
                                              backup_io_thread_func,
-                                             0x1F,
+                                             0x21,
                                              0x4000,
                                              0,
                                              NULL);
@@ -3387,6 +3393,12 @@ static void backup_io_wait(void)
 
 void update_backup(void)
 {
+  if (backup_io_last_ms)
+  {
+    LLOG("SAVE written in the background in %u ms", (unsigned)(backup_io_last_ms - 1));
+    backup_io_last_ms = 0;
+  }
+
   if (backup_update != (WRITE_BACKUP_DELAY + 1))
     backup_update--;
 
