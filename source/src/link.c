@@ -709,13 +709,14 @@ void netpacket_poll_receive(void)
 // network keeps being serviced; the wait is bounded.
 static void link_wait_for_peer(void)
 {
-  u32 start, waited = 0;
+  u32 start, waited = 0, last_service;
   int timed_out = 0;
 
   if (!serialmsio_should_wait())
     return;
 
   start = now_us();
+  last_service = start;
 
   while (serialmsio_should_wait())
   {
@@ -731,7 +732,15 @@ static void link_wait_for_peer(void)
     link_process_incoming();
     if (link_state == LINK_STATE_IDLE)   // BYE received
       return;
-    link_service_outgoing();
+
+    // Re-sends and ACKs at most once per frame time: servicing them every
+    // millisecond sent an ACK for almost every datagram received, and the
+    // extra traffic made the WiFi slower.
+    if ((u32)(now_us() - last_service) >= 16000)
+    {
+      link_service_outgoing();
+      last_service = now_us();
+    }
     link_check_timeout();
   }
 

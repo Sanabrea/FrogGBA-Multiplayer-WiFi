@@ -240,9 +240,11 @@ Ten frames after starting the lockstep (`sub_08030D4C`), each game must already 
 - **Start-up wait.** Our emulator doesn't run more than 2 frames ahead of the newest frame received from the other player. It waits at the end of the frame, like for a stall.
 - **Just-in-time playback.** The game sets its stall threshold at that check, from how many frames of the other player it holds then. The more it holds, the sooner it stalls later. So during the start-up the packet with the frame needed next is played (2 frames behind ours), not the newest. With 2 frames the game only stalls when a frame it needs is really missing. Not less: with a threshold of 1 the game's own ring buffer gets corrupted when it runs dry (it marks the newest entry as invalid).
 
-### Lockstep pacing
+### Stall guard
 
-After the start-up, the same rule keeps working with a margin of 3 frames: our emulator doesn't run more than 3 frames ahead of the newest frame received from the other player. Kirby's input delay is 5 frames, so the game stalls when the other player's keys are about 4 frames late; waiting a little earlier, at the end of the frame, means that when the WiFi gets slow both emulators slow down together and the game hardly stalls at all (it drops the link after 16 stalled frames in a row). If the other player stays behind for 3 s, the pacing gives up until the gap is normal again.
+After the start-up, the game's own stalls (a frame without progress while the other player's keys are late) are left alone: they are short and the game handles them. Only when our game has stalled **8 frames in a row** (it drops the link after 16) does the emulator wait at the end of the frame, until a newer frame of the other player has arrived; then the game runs again, one frame per new frame received if needed, so it never reaches its limit. After 3 s without anything new the guard gives up.
+
+A first version (test build 4) instead kept each emulator within 3 frames of the other player's newest frame. With a normal 30-60 ms WiFi that made both PSPs wait almost every frame: the game got slower and slower, and the extra ACKs sent while waiting made the WiFi itself slower. While waiting, re-sends and ACKs now go out at most once per frame time.
 
 ### Long WiFi stalls
 

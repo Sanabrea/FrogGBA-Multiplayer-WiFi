@@ -139,7 +139,7 @@ S msio me=3 peer=1 q=0 seq=389/343 | tx=60 bad=0 rx=60 bad=0 fed=48 merge=9 skip
 | `drop`, `qmax` | Packets dropped (queue full) / deepest queue seen |
 | `sxfer` | GUEST: fake master transfers |
 | `raw tx/rx`, `relayed` | Player detection: word relay messages sent / received, and (GUEST) host words replayed to the game. About 60 per second while the multiplayer screen is looking for players |
-| `paced` | Waits (included in `wait`) because we were more than 3 lockstep frames ahead of the other player |
+| `paced` | Waits (included in `wait`) of the stall guard: our game had stalled 8 lockstep frames in a row |
 | `wait=N (T ms)` | Times the emulator waited at the end of a frame for the other PSP, and for how long in total |
 
 `MSIO trace` lines (written when a lockstep ends or a game stops sending in the middle of one) list the last 40 lockstep frames, oldest first, as `our_frame/played_frame/queue/events`: our lockstep frame (it repeats while our game stalls), the newest frame of the other player played back that frame (`-2`: nothing played, `-1`: not a lockstep packet), packets queued, and events (1 played, 2 last one replayed, 4 waited for the other PSP, 8 stale packets skipped, 10 merged, 20 not a lockstep packet).
